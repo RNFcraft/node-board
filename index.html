@@ -1,0 +1,2376 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Архитектурный граф и заметки</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #0b0f19;
+      color: #e2e8f0;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      user-select: none;
+      touch-action: none;
+    }
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.4);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.45);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.65);
+    }
+
+    /* Dot Grid Background */
+    #grid-bg {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background-image: radial-gradient(rgba(148, 163, 184, 0.2) 1px, transparent 1px);
+      background-size: 24px 24px;
+      z-index: 0;
+    }
+
+    /* Infinite Canvas Viewport */
+    #viewport {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      cursor: grab;
+      z-index: 1;
+    }
+    #viewport.panning {
+      cursor: grabbing;
+    }
+    #world {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+
+    /* SVG Edges Layer */
+    #edges-svg {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      overflow: visible;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .edge-hit {
+      fill: none;
+      stroke: transparent;
+      stroke-width: 24px;
+      cursor: pointer;
+      pointer-events: stroke;
+    }
+    .edge-path {
+      fill: none;
+      stroke: #475569;
+      stroke-width: 2.2px;
+      transition: stroke 0.15s ease, stroke-width 0.15s ease;
+      pointer-events: none;
+    }
+    .edge-group:hover .edge-path {
+      stroke: #818cf8;
+      stroke-width: 2.8px;
+    }
+    .edge-group.selected .edge-path {
+      stroke: #a855f7;
+      stroke-width: 3.2px;
+      filter: drop-shadow(0 0 6px rgba(168, 85, 247, 0.55));
+    }
+    .edge-label-pill {
+      pointer-events: all;
+      cursor: pointer;
+    }
+
+    /* Nodes Layer */
+    #nodes-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 2;
+    }
+    .node-card {
+      position: absolute;
+      min-width: 220px;
+      max-width: 480px;
+      background: rgba(19, 27, 46, 0.95);
+      backdrop-filter: blur(10px);
+      border: 1.5px solid #26334d;
+      border-radius: 14px;
+      box-shadow: 0 12px 30px -6px rgba(0, 0, 0, 0.65);
+      transition: box-shadow 0.15s ease, border-color 0.15s ease, opacity 0.2s ease;
+      cursor: grab;
+      touch-action: none;
+    }
+    .node-card:active {
+      cursor: grabbing;
+    }
+    .node-card.selected {
+      border-color: #818cf8;
+      box-shadow: 0 0 0 2px rgba(129, 140, 248, 0.35), 0 18px 38px -6px rgba(0, 0, 0, 0.85);
+      z-index: 10;
+    }
+    .node-card.dimmed {
+      opacity: 0.22;
+    }
+
+    /* 4 Connection Ports */
+    .port-handle {
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #1e293b;
+      border: 2px solid #64748b;
+      z-index: 15;
+      cursor: crosshair;
+      opacity: 0;
+      transition: opacity 0.15s ease, transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+      touch-action: none;
+    }
+    .port-handle::after {
+      content: '';
+      position: absolute;
+      inset: -11px;
+      border-radius: 9999px;
+    }
+    .node-card:hover .port-handle,
+    .node-card.selected .port-handle,
+    body.touch-device .node-card.selected .port-handle,
+    body.connecting-mode .port-handle {
+      opacity: 1;
+    }
+    .port-handle:hover,
+    .port-handle.active-target {
+      background: #818cf8;
+      border-color: #e0e7ff;
+      transform: scale(1.28);
+      opacity: 1;
+    }
+    .port-top { top: -8px; left: 50%; margin-left: -8px; }
+    .port-bottom { bottom: -8px; left: 50%; margin-left: -8px; }
+    .port-left { left: -8px; top: 50%; margin-top: -8px; }
+    .port-right { right: -8px; top: 50%; margin-top: -8px; }
+
+    /* Resize Handle */
+    .resize-handle {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      width: 15px;
+      height: 15px;
+      cursor: ew-resize;
+      opacity: 0.35;
+      transition: opacity 0.15s;
+    }
+    .node-card:hover .resize-handle {
+      opacity: 0.9;
+    }
+
+    /* Selection Marquee */
+    #selection-box {
+      position: absolute;
+      border: 1.5px solid #818cf8;
+      background: rgba(99, 102, 241, 0.14);
+      border-radius: 6px;
+      pointer-events: none;
+      z-index: 30;
+      display: none;
+    }
+
+    /* Toast Notification */
+    #toast-container {
+      position: fixed;
+      bottom: 76px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 100;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .toast-msg {
+      background: rgba(15, 23, 42, 0.96);
+      border: 1px solid rgba(129, 140, 248, 0.45);
+      color: #f1f5f9;
+      padding: 8px 16px;
+      border-radius: 9999px;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.55);
+      animation: fadeSlideUp 0.2s ease-out;
+      white-space: nowrap;
+    }
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Background Dot Grid -->
+  <div id="grid-bg"></div>
+
+  <!-- Infinite Canvas Viewport -->
+  <div id="viewport">
+    <div id="world">
+      <svg id="edges-svg">
+        <defs>
+          <marker id="arrow-default" markerWidth="10" markerHeight="10" refX="8" refY="3.5" orient="auto" markerUnits="strokeWidth">
+            <path d="M0,0.5 L0,6.5 L8.5,3.5 z" fill="#64748b" />
+          </marker>
+          <marker id="arrow-selected" markerWidth="10" markerHeight="10" refX="8" refY="3.5" orient="auto" markerUnits="strokeWidth">
+            <path d="M0,0.5 L0,6.5 L8.5,3.5 z" fill="#a855f7" />
+          </marker>
+        </defs>
+        <g id="edges-layer"></g>
+        <path id="temp-wire" d="" fill="none" stroke="#818cf8" stroke-width="2.5" stroke-dasharray="6 4" style="display:none; pointer-events:none;" />
+      </svg>
+      <div id="nodes-layer"></div>
+    </div>
+    <div id="selection-box"></div>
+  </div>
+
+  <!-- Subtle Dismissible Empty-Canvas Hint -->
+  <div id="empty-hint" class="fixed inset-0 flex items-center justify-center pointer-events-none z-10 px-6">
+    <div class="relative text-center max-w-md bg-slate-900/75 backdrop-blur-md border border-slate-800/90 rounded-2xl p-6 shadow-2xl pointer-events-auto">
+      <button id="btn-dismiss-hint" title="Скрыть подсказку" class="absolute top-3 right-3 p-1 rounded-lg text-slate-500 hover:text-slate-300 hover:bg-slate-800/70 transition text-xs">✕</button>
+      <div class="w-11 h-11 mx-auto mb-3 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+        </svg>
+      </div>
+      <p class="text-slate-200 font-medium text-sm sm:text-base">Двойной клик по холсту или «+ Нода», чтобы создать первую карточку</p>
+      <p class="text-slate-400 text-xs mt-2 leading-relaxed">
+        Тяните за точки по краям карточек для создания связей. Нажмите <span class="text-sky-400 font-medium">«Google Диск»</span> сверху, чтобы подключить синхронизацию с <span class="mono text-slate-300">engine-graph.json</span>.
+      </p>
+    </div>
+  </div>
+
+  <!-- Top Floating Minimalist Toolbar -->
+  <header class="fixed top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <!-- Left Group: Creation & History -->
+    <div class="flex items-center gap-1.5 bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-2xl p-1.5 shadow-xl pointer-events-auto">
+      <button id="btn-add-node" class="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-medium text-xs sm:text-sm px-3.5 py-2 rounded-xl transition shadow-md shadow-indigo-950/50">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
+        <span>Нода</span>
+      </button>
+
+      <div class="h-5 w-px bg-slate-800 mx-0.5"></div>
+
+      <button id="btn-undo" title="Отменить (Ctrl+Z)" class="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-35 disabled:pointer-events-none transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15L3 9m0 0l6-6M3 9h12a6 6 0 010 12h-3"/></svg>
+      </button>
+      <button id="btn-redo" title="Повторить (Ctrl+Y)" class="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-35 disabled:pointer-events-none transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 15l6-6m0 0l-6-6m6 6H9a6 6 0 000 12h3"/></svg>
+      </button>
+
+      <div class="h-5 w-px bg-slate-800 mx-0.5 hidden sm:block"></div>
+
+      <button id="btn-auto-layout" title="Авто-раскладка графа" class="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"/></svg>
+        <span class="hidden lg:inline">Авто-раскладка</span>
+      </button>
+
+      <button id="btn-fit-top" title="Центр / Уместить всё" class="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15"/></svg>
+        <span class="hidden xl:inline">Центр</span>
+      </button>
+    </div>
+
+    <!-- Right Group: Search, Snapshots, JSON, Google Drive Sync -->
+    <div class="flex items-center gap-1.5 bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-2xl p-1.5 shadow-xl pointer-events-auto">
+      <!-- Search Input -->
+      <div class="relative flex items-center">
+        <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z"/></svg>
+        <input id="search-input" type="text" placeholder="Поиск / тег..." class="bg-slate-950/80 border border-slate-800 focus:border-indigo-500 rounded-xl pl-8 pr-6 py-1.5 text-xs text-slate-200 placeholder-slate-500 w-24 sm:w-36 md:w-44 outline-none transition" />
+        <button id="btn-clear-search" class="hidden absolute right-2 text-slate-400 hover:text-white text-xs">✕</button>
+      </div>
+
+      <div class="h-5 w-px bg-slate-800 mx-0.5"></div>
+
+      <!-- Google Drive Sync Button & Status Badge -->
+      <button id="btn-drive-modal" title="Синхронизация с Google Диском (engine-graph.json)" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 transition">
+        <span id="drive-dot" class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
+        <span>Google Диск</span>
+        <span id="drive-badge-text" class="hidden md:inline text-[11px] text-slate-400 border-l border-slate-700/80 pl-1.5 ml-0.5">Локально</span>
+      </button>
+
+      <!-- Quick Pull from Drive Button (visible when connected) -->
+      <button id="btn-quick-pull" title="Подтянуть изменения с Google Диска" class="hidden p-2 rounded-xl text-sky-300 hover:text-white hover:bg-sky-500/20 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99"/></svg>
+      </button>
+
+      <!-- Snapshots (Memory) -->
+      <button id="btn-snapshots-modal" title="Снапшоты (Память версий доски)" class="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition">
+        <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        <span class="hidden sm:inline">Память</span>
+      </button>
+
+      <!-- JSON Modal -->
+      <button id="btn-io-modal" title="Просмотр / Импорт / Экспорт JSON" class="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition">
+        <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M17.25 6.75L22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3l-4.5 16.5"/></svg>
+        <span class="hidden md:inline">JSON</span>
+      </button>
+
+      <!-- Clear Board -->
+      <button id="btn-clear-board" title="Очистить доску" class="p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Version / Tag Quick Filter Bar -->
+  <div id="tag-filter-bar" class="fixed top-16 left-3 z-20 hidden flex-wrap items-center gap-1.5 bg-slate-900/85 backdrop-blur-md border border-slate-800/90 rounded-xl px-2.5 py-1.5 shadow-lg max-w-[calc(100vw-24px)]">
+    <span class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mr-1">Слои:</span>
+    <div id="tag-filter-list" class="flex flex-wrap items-center gap-1"></div>
+  </div>
+
+  <!-- Bottom-Left Status & Selection Actions -->
+  <div class="fixed bottom-3 left-3 z-30 flex items-center gap-2 pointer-events-none">
+    <div class="bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-2xl px-3 py-2 text-xs text-slate-400 flex items-center gap-3 shadow-xl pointer-events-auto">
+      <span>Нод: <strong id="stat-nodes" class="text-slate-200">0</strong></span>
+      <span>Связей: <strong id="stat-edges" class="text-slate-200">0</strong></span>
+      <span id="save-indicator" class="text-emerald-400/90 hidden sm:inline">● Локально</span>
+    </div>
+
+    <div id="selection-actions" class="hidden items-center gap-1.5 bg-slate-900/95 backdrop-blur-md border border-indigo-500/40 rounded-2xl p-1.5 shadow-xl pointer-events-auto">
+      <button id="btn-duplicate-sel" class="px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-200 hover:bg-slate-800 transition">Дублировать</button>
+      <button id="btn-delete-sel" class="px-2.5 py-1.5 rounded-xl text-xs font-medium text-rose-400 hover:bg-rose-500/15 transition">Удалить</button>
+    </div>
+  </div>
+
+  <!-- Bottom-Right Zoom & Grid Controls -->
+  <div class="fixed bottom-3 right-3 z-30 flex items-center gap-1 bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-2xl p-1.5 shadow-xl">
+    <button id="btn-snap" title="Привязка к сетке" class="px-2.5 py-1.5 rounded-xl text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-800 transition hidden sm:inline-block">
+      Сетка
+    </button>
+    <div class="h-5 w-px bg-slate-800 mx-0.5 hidden sm:block"></div>
+    <button id="btn-zoom-out" title="Отдалить" class="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 12h-15"/></svg>
+    </button>
+    <button id="btn-zoom-reset" title="Сбросить масштаб (100%)" class="px-2.5 py-1.5 rounded-xl text-xs font-medium mono text-slate-200 hover:bg-slate-800 transition min-w-[54px] text-center">
+      100%
+    </button>
+    <button id="btn-zoom-in" title="Приблизить" class="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
+    </button>
+    <div class="h-5 w-px bg-slate-800 mx-0.5"></div>
+    <button id="btn-fit-view" title="Уместить всё на экран" class="p-2 rounded-xl text-slate-300 hover:text-indigo-400 hover:bg-slate-800 transition">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15"/></svg>
+    </button>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL 1: NODE EDITOR                                                      -->
+  <!-- ========================================================================= -->
+  <div id="node-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/65 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-700/90 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
+        <h3 class="font-semibold text-slate-100 text-sm sm:text-base">Карточка узла</h3>
+        <button id="close-node-modal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">✕</button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1.5">Заголовок</label>
+          <input id="edit-node-title" type="text" placeholder="Например: brain_core, Сенсоры или v0.1" class="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none transition" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Версия / Слой / Тег</label>
+            <input id="edit-node-tag" type="text" placeholder="v0.1, Core, World..." class="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-3.5 py-2 text-xs mono text-indigo-300 outline-none transition" />
+            <div class="flex flex-wrap gap-1 mt-1.5">
+              <button type="button" class="tag-preset text-[11px] mono px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300" data-tag="v0.1">v0.1</button>
+              <button type="button" class="tag-preset text-[11px] mono px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300" data-tag="v0.2">v0.2</button>
+              <button type="button" class="tag-preset text-[11px] mono px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300" data-tag="v0.3">v0.3</button>
+              <button type="button" class="tag-preset text-[11px] mono px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300" data-tag="Core">Core</button>
+              <button type="button" class="tag-preset text-[11px] mono px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300" data-tag="World">World</button>
+              <button type="button" class="tag-preset text-[11px] mono px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300" data-tag="">Без тега</button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Цветовой акцент</label>
+            <div id="color-picker" class="flex flex-wrap gap-2 pt-1.5"></div>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1.5">Описание / Заметки (поддерживает Markdown-списки и блоки)</label>
+          <textarea id="edit-node-body" rows="6" placeholder="- Что делает этот модуль&#10;- Какие данные принимает и отдаёт&#10;- Зависимости и заметки..." class="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 outline-none transition resize-y leading-relaxed"></textarea>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between px-5 py-3.5 border-t border-slate-800 bg-slate-950/50">
+        <button id="btn-modal-delete-node" class="px-3 py-2 rounded-xl text-xs font-medium text-rose-400 hover:bg-rose-500/15 transition">Удалить ноду</button>
+        <div class="flex items-center gap-2">
+          <button id="btn-modal-cancel-node" class="px-4 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800 transition">Отмена</button>
+          <button id="btn-modal-save-node" class="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">Сохранить</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL 2: EDGE EDITOR                                                      -->
+  <!-- ========================================================================= -->
+  <div id="edge-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/65 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-700/90 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
+        <h3 class="font-semibold text-slate-100 text-sm">Настройка связи</h3>
+        <button id="close-edge-modal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">✕</button>
+      </div>
+      <div class="p-5 space-y-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1.5">Подпись на стрелке</label>
+          <input id="edit-edge-label" type="text" placeholder="Например: импульсы, зависит от, поток..." class="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-3.5 py-2 text-sm text-white outline-none transition" />
+          <div class="flex flex-wrap gap-1.5 mt-2">
+            <button type="button" class="edge-preset text-[11px] px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300" data-label="зависит от">зависит от</button>
+            <button type="button" class="edge-preset text-[11px] px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300" data-label="данные">данные</button>
+            <button type="button" class="edge-preset text-[11px] px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300" data-label="сигналы">сигналы</button>
+            <button type="button" class="edge-preset text-[11px] px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300" data-label="следующий слой">следующий слой</button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <button id="btn-edge-style" type="button" class="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition">
+            Линия: <span id="edge-style-text">Сплошная</span>
+          </button>
+          <button id="btn-edge-reverse" type="button" class="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 transition">
+            ⇄ Развернуть
+          </button>
+        </div>
+      </div>
+      <div class="flex items-center justify-between px-5 py-3.5 border-t border-slate-800 bg-slate-950/50">
+        <button id="btn-modal-delete-edge" class="px-3 py-2 rounded-xl text-xs font-medium text-rose-400 hover:bg-rose-500/15 transition">Удалить связь</button>
+        <button id="btn-modal-save-edge" class="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">Готово</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL 3: GOOGLE DRIVE SYNC (engine-graph.json)                            -->
+  <!-- ========================================================================= -->
+  <div id="drive-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-700/90 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
+        <div class="flex items-center gap-2">
+          <span id="modal-drive-dot" class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+          <h3 class="font-semibold text-slate-100 text-sm sm:text-base">Синхронизация с Google Диском</h3>
+        </div>
+        <button id="close-drive-modal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">✕</button>
+      </div>
+
+      <div class="p-5 overflow-y-auto space-y-4">
+        <!-- Status Banner -->
+        <div id="drive-status-box" class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-xs space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="text-slate-400">Статус подключения:</span>
+            <span id="drive-status-label" class="font-semibold text-slate-200">Локально (не подключено)</span>
+          </div>
+          <div id="drive-file-info" class="text-slate-500 hidden"></div>
+          <div id="drive-error-box" class="text-rose-400 pt-1 hidden leading-relaxed"></div>
+        </div>
+
+        <!-- Origin Helper for Google Cloud Console -->
+        <div class="bg-indigo-950/30 border border-indigo-500/25 rounded-xl p-3 text-xs space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="text-indigo-300 font-medium">Текущий адрес страницы (Origin):</span>
+            <button id="btn-copy-origin" type="button" class="text-[11px] px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 transition">Копировать</button>
+          </div>
+          <div id="current-origin-display" class="mono text-[11px] text-slate-300 break-all select-all"></div>
+          <p class="text-[11px] text-slate-400 leading-snug">
+            Этот адрес должен быть добавлен в <span class="text-slate-300">Authorized JavaScript origins</span> в настройках вашего OAuth Client ID в Google Cloud.
+          </p>
+        </div>
+
+        <!-- Client ID Input -->
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1.5">OAuth Client ID (из Google Cloud Console)</label>
+          <input id="input-client-id" type="text" placeholder="1234567890-xxxxxxxx.apps.googleusercontent.com" class="w-full bg-slate-950 border border-slate-800 focus:border-sky-500 rounded-xl px-3.5 py-2.5 text-xs mono text-sky-200 outline-none transition" />
+        </div>
+
+        <!-- Target Filename Input -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+          <div>
+            <label class="block text-xs font-medium text-slate-400 mb-1.5">Имя файла на Google Диске</label>
+            <input id="input-drive-filename" type="text" value="engine-graph.json" class="w-full bg-slate-950 border border-slate-800 focus:border-sky-500 rounded-xl px-3.5 py-2 text-xs mono text-slate-200 outline-none transition" />
+          </div>
+          <label class="flex items-center gap-2.5 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 cursor-pointer">
+            <input id="chk-auto-sync" type="checkbox" checked class="w-4 h-4 accent-sky-500 rounded" />
+            <span class="text-xs text-slate-300">Авто-сохранение (2.5с)</span>
+          </label>
+        </div>
+
+        <!-- Primary Sign-In / Sync Actions -->
+        <div class="pt-1 space-y-2">
+          <button id="btn-google-signin" type="button" class="w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold bg-sky-600 hover:bg-sky-500 text-white transition flex items-center justify-center gap-2 shadow-lg shadow-sky-950/50">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor"><path d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"/></svg>
+            <span id="btn-signin-label">Войти и подключить Диск</span>
+          </button>
+
+          <div id="drive-connected-actions" class="hidden grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+            <button id="btn-drive-sync-now" type="button" class="py-2 px-3 rounded-xl text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white transition">
+              Синхронизировать
+            </button>
+            <button id="btn-drive-pull" type="button" class="py-2 px-3 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-sky-300 transition">
+              ↓ Загрузить с Диска
+            </button>
+            <button id="btn-drive-push" type="button" class="py-2 px-3 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-emerald-300 transition">
+              ↑ Сохранить на Диск
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL 4: SNAPSHOTS (MEMORY)                                               -->
+  <!-- ========================================================================= -->
+  <div id="snapshots-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/65 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-700/90 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
+        <h3 class="font-semibold text-slate-100 text-sm sm:text-base">Снапшоты (Память доски)</h3>
+        <button id="close-snapshots-modal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">✕</button>
+      </div>
+      <div class="p-5 space-y-4 overflow-y-auto">
+        <div class="flex gap-2">
+          <input id="input-snapshot-name" type="text" placeholder="Название точки (напр. v0.1-база)..." class="flex-1 bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3.5 py-2 text-xs text-white outline-none transition" />
+          <button id="btn-create-snapshot" class="px-4 py-2 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-500 text-white transition shrink-0">Сохранить</button>
+        </div>
+
+        <div id="snapshots-list" class="space-y-2 max-h-72 overflow-y-auto pr-1"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL 5: JSON VIEW / IMPORT / EXPORT                                      -->
+  <!-- ========================================================================= -->
+  <div id="io-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/65 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-700/90 rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
+        <h3 class="font-semibold text-slate-100 text-sm sm:text-base">JSON схемы (engine-graph.json)</h3>
+        <button id="close-io-modal" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800">✕</button>
+      </div>
+      <div class="p-5 space-y-3 overflow-y-auto">
+        <textarea id="json-textarea" rows="11" class="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl p-3 text-xs mono text-emerald-300 outline-none resize-y"></textarea>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-slate-800 bg-slate-950/50">
+        <div class="flex items-center gap-2">
+          <button id="btn-io-copy" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-white transition">Копировать</button>
+          <button id="btn-io-download" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 transition">Скачать .json</button>
+        </div>
+        <button id="btn-io-load" class="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition">Импортировать</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================= -->
+  <!-- MODAL 6: CONFIRM CLEAR BOARD                                              -->
+  <!-- ========================================================================= -->
+  <div id="confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/65 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-sm p-5 shadow-2xl space-y-4">
+      <h3 class="font-semibold text-slate-100 text-base">Очистить всю доску?</h3>
+      <p class="text-xs text-slate-400 leading-relaxed">Все карточки и связи будут удалены. Вы сможете отменить это действие кнопкой «Отменить» (Ctrl+Z).</p>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button id="btn-confirm-cancel" class="px-4 py-2 rounded-xl text-xs font-medium text-slate-300 hover:bg-slate-800 transition">Отмена</button>
+        <button id="btn-confirm-yes" class="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white transition">Очистить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container"></div>
+
+  <script>
+    (() => {
+      // =========================================================================
+      // 1. STATE & CONSTANTS
+      // =========================================================================
+      const STORAGE_KEY = 'arch_graph_board_v2';
+      const SNAPSHOTS_KEY = 'arch_graph_snapshots_v1';
+      const CLIENT_ID_KEY = 'g_client_id';
+      const FILENAME_KEY = 'g_drive_filename';
+      const AUTOSYNC_KEY = 'g_drive_autosync';
+      const GRID_SIZE = 24;
+
+      const ACCENTS = [
+        { id: 'blue',    name: 'Синий',     border: '#3b82f6', headerBg: 'rgba(59, 130, 246, 0.22)', badgeBg: 'rgba(96, 165, 250, 0.18)',  badgeText: '#93c5fd', dot: '#3b82f6' },
+        { id: 'purple',  name: 'Фиолет',    border: '#9333ea', headerBg: 'rgba(147, 51, 234, 0.22)', badgeBg: 'rgba(192, 132, 252, 0.18)', badgeText: '#d8b4fe', dot: '#a855f7' },
+        { id: 'emerald', name: 'Изумруд',   border: '#059669', headerBg: 'rgba(5, 150, 105, 0.22)',  badgeBg: 'rgba(52, 211, 153, 0.18)',  badgeText: '#6ee7b7', dot: '#10b981' },
+        { id: 'amber',   name: 'Янтарь',    border: '#d97706', headerBg: 'rgba(217, 119, 6, 0.22)',  badgeBg: 'rgba(251, 191, 36, 0.18)',  badgeText: '#fcd34d', dot: '#f59e0b' },
+        { id: 'rose',    name: 'Рубин',     border: '#e11d48', headerBg: 'rgba(225, 29, 72, 0.22)',  badgeBg: 'rgba(251, 113, 133, 0.18)', badgeText: '#fda4af', dot: '#f43f5e' },
+        { id: 'cyan',    name: 'Циан',      border: '#0891b2', headerBg: 'rgba(8, 145, 178, 0.22)',  badgeBg: 'rgba(34, 211, 238, 0.18)',  badgeText: '#67e8f9', dot: '#06b6d4' }
+      ];
+
+      // Strictly empty initial board (0 nodes, 0 edges)
+      let state = {
+        nodes: [],
+        edges: [],
+        pan: { x: 0, y: 0 },
+        zoom: 1,
+        snapToGrid: false
+      };
+
+      let snapshots = [];
+      let history = [];
+      let historyIndex = -1;
+
+      let selectedNodeIds = new Set();
+      let selectedEdgeId = null;
+      let activeTagFilter = null;
+      let searchQuery = '';
+      let editingNodeId = null;
+      let editingEdgeId = null;
+      let tempEdgeDraft = { dashed: false };
+      let hintDismissed = false;
+
+      // Google Drive Sync Runtime State
+      let driveState = {
+        clientId: localStorage.getItem(CLIENT_ID_KEY) || '',
+        fileName: localStorage.getItem(FILENAME_KEY) || 'engine-graph.json',
+        autoSync: localStorage.getItem(AUTOSYNC_KEY) !== 'false',
+        accessToken: null,
+        tokenClient: null,
+        fileId: null,
+        status: 'local', // 'local' | 'connecting' | 'connected' | 'syncing' | 'saved' | 'error'
+        lastSyncTime: null,
+        errorMessage: ''
+      };
+      let autoSyncTimer = null;
+
+      // Pointer Interaction Runtime State
+      let interaction = {
+        mode: 'idle',
+        startScreen: { x: 0, y: 0 },
+        startWorld: { x: 0, y: 0 },
+        initialPan: { x: 0, y: 0 },
+        nodeOffsets: new Map(),
+        connectFrom: null,
+        resizeNodeId: null,
+        initialWidth: 260,
+        moved: false
+      };
+
+      let spacePressed = false;
+      let pinchState = null;
+
+      // =========================================================================
+      // 2. DOM REFERENCES
+      // =========================================================================
+      const viewport = document.getElementById('viewport');
+      const world = document.getElementById('world');
+      const gridBg = document.getElementById('grid-bg');
+      const nodesLayer = document.getElementById('nodes-layer');
+      const edgesLayer = document.getElementById('edges-layer');
+      const tempWire = document.getElementById('temp-wire');
+      const selectionBox = document.getElementById('selection-box');
+      const emptyHint = document.getElementById('empty-hint');
+
+      const statNodes = document.getElementById('stat-nodes');
+      const statEdges = document.getElementById('stat-edges');
+      const saveIndicator = document.getElementById('save-indicator');
+      const selectionActions = document.getElementById('selection-actions');
+      const btnZoomReset = document.getElementById('btn-zoom-reset');
+      const btnUndo = document.getElementById('btn-undo');
+      const btnRedo = document.getElementById('btn-redo');
+      const btnSnap = document.getElementById('btn-snap');
+
+      if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
+        document.body.classList.add('touch-device');
+      }
+
+      // =========================================================================
+      // 3. HELPERS & COORDINATE TRANSFORMS
+      // =========================================================================
+      function uid(prefix = 'id') {
+        return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+      }
+
+      function screenToWorld(sx, sy) {
+        return {
+          x: (sx - state.pan.x) / state.zoom,
+          y: (sy - state.pan.y) / state.zoom
+        };
+      }
+
+      function snapVal(v) {
+        return state.snapToGrid ? Math.round(v / GRID_SIZE) * GRID_SIZE : Math.round(v);
+      }
+
+      function getAccent(id) {
+        return ACCENTS.find(a => a.id === id) || ACCENTS[0];
+      }
+
+      function showToast(text) {
+        const container = document.getElementById('toast-container');
+        const el = document.createElement('div');
+        el.className = 'toast-msg';
+        el.textContent = text;
+        container.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transition = 'opacity 0.2s';
+          setTimeout(() => el.remove(), 220);
+        }, 2300);
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      // =========================================================================
+      // 4. HISTORY, LOCAL STORAGE & SNAPSHOTS
+      // =========================================================================
+      function pushHistory(triggerCloudSync = true) {
+        const snapshot = JSON.stringify({ nodes: state.nodes, edges: state.edges });
+        if (historyIndex >= 0 && history[historyIndex] === snapshot) return;
+        history = history.slice(0, historyIndex + 1);
+        history.push(snapshot);
+        if (history.length > 50) history.shift();
+        historyIndex = history.length - 1;
+        updateHistoryButtons();
+        saveToLocalStorage();
+        if (triggerCloudSync) scheduleDriveAutoPush();
+      }
+
+      function undo() {
+        if (historyIndex <= 0) return;
+        historyIndex--;
+        const data = JSON.parse(history[historyIndex]);
+        state.nodes = data.nodes;
+        state.edges = data.edges;
+        selectedNodeIds.clear();
+        selectedEdgeId = null;
+        renderAll();
+        updateHistoryButtons();
+        saveToLocalStorage();
+        scheduleDriveAutoPush();
+        showToast('Отменено');
+      }
+
+      function redo() {
+        if (historyIndex >= history.length - 1) return;
+        historyIndex++;
+        const data = JSON.parse(history[historyIndex]);
+        state.nodes = data.nodes;
+        state.edges = data.edges;
+        selectedNodeIds.clear();
+        selectedEdgeId = null;
+        renderAll();
+        updateHistoryButtons();
+        saveToLocalStorage();
+        scheduleDriveAutoPush();
+        showToast('Повторено');
+      }
+
+      function updateHistoryButtons() {
+        btnUndo.disabled = historyIndex <= 0;
+        btnRedo.disabled = historyIndex >= history.length - 1;
+      }
+
+      function saveToLocalStorage() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            nodes: state.nodes,
+            edges: state.edges,
+            pan: state.pan,
+            zoom: state.zoom,
+            snapToGrid: state.snapToGrid
+          }));
+          if (!driveState.accessToken) {
+            saveIndicator.textContent = '● Локально';
+            saveIndicator.className = 'text-emerald-400/90 hidden sm:inline';
+          }
+        } catch (e) {
+          saveIndicator.textContent = '● Ошибка памяти';
+          saveIndicator.className = 'text-amber-400 hidden sm:inline';
+        }
+      }
+
+      function loadFromLocalStorage() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed.nodes) && Array.isArray(parsed.edges)) {
+              state.nodes = parsed.nodes;
+              state.edges = parsed.edges;
+              if (parsed.pan) state.pan = parsed.pan;
+              if (typeof parsed.zoom === 'number') state.zoom = parsed.zoom;
+              if (typeof parsed.snapToGrid === 'boolean') state.snapToGrid = parsed.snapToGrid;
+            }
+          }
+          const rawSnaps = localStorage.getItem(SNAPSHOTS_KEY);
+          if (rawSnaps) {
+            snapshots = JSON.parse(rawSnaps) || [];
+          }
+        } catch (e) {
+          console.warn('Storage restore error:', e);
+        }
+      }
+
+      function saveSnapshotsToStorage() {
+        try {
+          localStorage.setItem(SNAPSHOTS_KEY, JSON.stringify(snapshots));
+        } catch (e) {
+          showToast('Не удалось сохранить снапшот');
+        }
+      }
+
+      // =========================================================================
+      // 5. GOOGLE DRIVE SYNC (GIS + DRIVE REST API v3)
+      // =========================================================================
+      function updateDriveUI() {
+        const dot = document.getElementById('drive-dot');
+        const modalDot = document.getElementById('modal-drive-dot');
+        const badgeText = document.getElementById('drive-badge-text');
+        const statusLabel = document.getElementById('drive-status-label');
+        const fileInfo = document.getElementById('drive-file-info');
+        const errorBox = document.getElementById('drive-error-box');
+        const connectedActions = document.getElementById('drive-connected-actions');
+        const quickPullBtn = document.getElementById('btn-quick-pull');
+        const signInLabel = document.getElementById('btn-signin-label');
+
+        const configs = {
+          local:      { color: 'bg-slate-400',   badge: 'Локально',          label: 'Локально (не подключено)', textCol: 'text-slate-300' },
+          connecting: { color: 'bg-amber-400 animate-pulse', badge: 'Вход...', label: 'Авторизация в Google...', textCol: 'text-amber-300' },
+          connected:  { color: 'bg-sky-400',     badge: 'Подключено',        label: 'Подключено к Google Диску', textCol: 'text-sky-300' },
+          syncing:    { color: 'bg-amber-400 animate-pulse', badge: 'Синхр...', label: 'Синхронизация с Диском...', textCol: 'text-amber-300' },
+          saved:      { color: 'bg-emerald-400', badge: 'Сохранено в облако',label: 'Сохранено в облако', textCol: 'text-emerald-300' },
+          error:      { color: 'bg-rose-500',    badge: 'Ошибка Диска',      label: 'Ошибка синхронизации', textCol: 'text-rose-400' }
+        };
+
+        const cfg = configs[driveState.status] || configs.local;
+        dot.className = `w-2 h-2 rounded-full shrink-0 ${cfg.color}`;
+        modalDot.className = `w-2.5 h-2.5 rounded-full shrink-0 ${cfg.color}`;
+        badgeText.textContent = cfg.badge;
+        statusLabel.textContent = cfg.label;
+        statusLabel.className = `font-semibold ${cfg.textCol}`;
+
+        if (driveState.accessToken) {
+          connectedActions.classList.remove('hidden');
+          connectedActions.classList.add('grid');
+          quickPullBtn.classList.remove('hidden');
+          signInLabel.textContent = 'Обновить токен / Сменить аккаунт';
+          saveIndicator.textContent = `● ${cfg.badge}`;
+          saveIndicator.className = `${cfg.textCol} hidden sm:inline`;
+        } else {
+          connectedActions.classList.add('hidden');
+          connectedActions.classList.remove('grid');
+          quickPullBtn.classList.add('hidden');
+          signInLabel.textContent = 'Войти и подключить Диск';
+        }
+
+        if (driveState.fileId) {
+          fileInfo.classList.remove('hidden');
+          const timeStr = driveState.lastSyncTime ? ` · Синхр: ${driveState.lastSyncTime}` : '';
+          fileInfo.textContent = `Файл: ${driveState.fileName} (ID: ${driveState.fileId.slice(0, 10)}...)${timeStr}`;
+        } else {
+          fileInfo.classList.add('hidden');
+        }
+
+        if (driveState.errorMessage) {
+          errorBox.classList.remove('hidden');
+          errorBox.textContent = driveState.errorMessage;
+        } else {
+          errorBox.classList.add('hidden');
+        }
+      }
+
+      function loadGoogleIdentityScript() {
+        return new Promise((resolve, reject) => {
+          if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+            resolve();
+            return;
+          }
+          const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+          if (existing) {
+            existing.addEventListener('load', () => resolve());
+            existing.addEventListener('error', () => reject(new Error('Не удалось загрузить Google Identity Services')));
+            return;
+          }
+          const script = document.createElement('script');
+          script.src = 'https://accounts.google.com/gsi/client';
+          script.async = true;
+          script.defer = true;
+          script.onload = () => resolve();
+          script.onerror = () => reject(new Error('Не удалось загрузить Google Identity Services'));
+          document.head.appendChild(script);
+        });
+      }
+
+      async function connectGoogleDrive() {
+        const inputClientId = document.getElementById('input-client-id').value.trim();
+        const inputFilename = document.getElementById('input-drive-filename').value.trim() || 'engine-graph.json';
+
+        if (!inputClientId) {
+          driveState.status = 'error';
+          driveState.errorMessage = 'Введите OAuth Client ID из Google Cloud Console.';
+          updateDriveUI();
+          return;
+        }
+
+        if (window.location.protocol === 'file:') {
+          driveState.status = 'error';
+          driveState.errorMessage = 'Страница открыта как локальный файл (file://). Google OAuth работает только через http://localhost или https:// (например, GitHub Pages).';
+          updateDriveUI();
+          return;
+        }
+
+        driveState.clientId = inputClientId;
+        driveState.fileName = inputFilename;
+        localStorage.setItem(CLIENT_ID_KEY, inputClientId);
+        localStorage.setItem(FILENAME_KEY, inputFilename);
+
+        driveState.status = 'connecting';
+        driveState.errorMessage = '';
+        updateDriveUI();
+
+        try {
+          await loadGoogleIdentityScript();
+
+          driveState.tokenClient = google.accounts.oauth2.initTokenClient({
+            client_id: driveState.clientId,
+            scope: 'https://www.googleapis.com/auth/drive.file',
+            callback: async (tokenResponse) => {
+              if (tokenResponse.error) {
+                driveState.status = 'error';
+                const origin = window.location.origin;
+                if (String(tokenResponse.error).includes('origin') || String(tokenResponse.error).includes('idpiframe')) {
+                  driveState.errorMessage = `Добавьте origin (${origin}) в Authorized JavaScript origins в Google Cloud.`;
+                } else {
+                  driveState.errorMessage = `Ошибка авторизации: ${tokenResponse.error_description || tokenResponse.error}. Проверьте, что ${origin} добавлен в Authorized JavaScript origins в Google Cloud.`;
+                }
+                updateDriveUI();
+                return;
+              }
+
+              driveState.accessToken = tokenResponse.access_token;
+              driveState.status = 'connected';
+              driveState.errorMessage = '';
+              updateDriveUI();
+              showToast('Google Диск подключён');
+              await syncWithDriveSmart();
+            },
+            error_callback: (err) => {
+              driveState.status = 'error';
+              const origin = window.location.origin;
+              driveState.errorMessage = `Окно входа закрыто или заблокировано (${err.type || 'error'}). Убедитесь, что ${origin} добавлен в Authorized JavaScript origins в Google Cloud.`;
+              updateDriveUI();
+            }
+          });
+
+          driveState.tokenClient.requestAccessToken({ prompt: 'consent' });
+        } catch (err) {
+          driveState.status = 'error';
+          driveState.errorMessage = err.message || 'Ошибка инициализации Google OAuth';
+          updateDriveUI();
+        }
+      }
+
+      async function findDriveFileId(fileName) {
+        const q = encodeURIComponent(`name='${fileName.replace(/'/g, "\\'")}' and trashed=false`);
+        const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime)&spaces=drive`;
+        const res = await fetch(url, {
+          headers: { Authorization: `Bearer ${driveState.accessToken}` }
+        });
+        if (res.status === 401) {
+          driveState.accessToken = null;
+          throw new Error('Сессия Google истекла. Нажмите «Войти и подключить Диск» снова.');
+        }
+        if (!res.ok) {
+          const errText = await res.text();
+          throw new Error(`Ошибка поиска файла на Диске (${res.status}): ${errText}`);
+        }
+        const data = await res.json();
+        return data.files && data.files.length > 0 ? data.files[0].id : null;
+      }
+
+      async function pullFromDrive(silent = false) {
+        if (!driveState.accessToken) return;
+        driveState.status = 'syncing';
+        driveState.errorMessage = '';
+        updateDriveUI();
+
+        try {
+          const fileId = await findDriveFileId(driveState.fileName);
+          if (!fileId) {
+            // File does not exist yet on Drive -> create it from current local state
+            await pushToDrive(true);
+            return;
+          }
+          driveState.fileId = fileId;
+
+          const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+            headers: { Authorization: `Bearer ${driveState.accessToken}` }
+          });
+          if (!res.ok) {
+            throw new Error(`Не удалось скачать файл (${res.status})`);
+          }
+          const remoteData = await res.json();
+          if (Array.isArray(remoteData.nodes) && Array.isArray(remoteData.edges)) {
+            state.nodes = remoteData.nodes;
+            state.edges = remoteData.edges;
+            if (Array.isArray(remoteData.snapshots)) {
+              snapshots = remoteData.snapshots;
+              saveSnapshotsToStorage();
+            }
+            selectedNodeIds.clear();
+            selectedEdgeId = null;
+            pushHistory(false);
+            renderAll();
+          }
+
+          driveState.status = 'saved';
+          driveState.lastSyncTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          updateDriveUI();
+          if (!silent) showToast(`Загружено с Диска (${state.nodes.length} нод)`);
+        } catch (err) {
+          driveState.status = 'error';
+          driveState.errorMessage = err.message;
+          updateDriveUI();
+          if (!silent) showToast('Ошибка загрузки с Диска');
+        }
+      }
+
+      async function pushToDrive(silent = false) {
+        if (!driveState.accessToken) return;
+        driveState.status = 'syncing';
+        driveState.errorMessage = '';
+        updateDriveUI();
+
+        try {
+          if (!driveState.fileId) {
+            driveState.fileId = await findDriveFileId(driveState.fileName);
+          }
+
+          const payload = JSON.stringify({
+            updatedAt: new Date().toISOString(),
+            nodes: state.nodes,
+            edges: state.edges,
+            snapshots: snapshots
+          }, null, 2);
+
+          const metadata = {
+            name: driveState.fileName,
+            mimeType: 'application/json'
+          };
+
+          const boundary = '-------arch_board_multipart_boundary';
+          const multipartBody =
+            `--${boundary}\r\n` +
+            `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+            `${JSON.stringify(metadata)}\r\n` +
+            `--${boundary}\r\n` +
+            `Content-Type: application/json\r\n\r\n` +
+            `${payload}\r\n` +
+            `--${boundary}--`;
+
+          const isUpdate = Boolean(driveState.fileId);
+          const url = isUpdate
+            ? `https://www.googleapis.com/upload/drive/v3/files/${driveState.fileId}?uploadType=multipart`
+            : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`;
+
+          const res = await fetch(url, {
+            method: isUpdate ? 'PATCH' : 'POST',
+            headers: {
+              Authorization: `Bearer ${driveState.accessToken}`,
+              'Content-Type': `multipart/related; boundary=${boundary}`
+            },
+            body: multipartBody
+          });
+
+          if (res.status === 401) {
+            driveState.accessToken = null;
+            throw new Error('Сессия Google истекла. Нажмите «Войти и подключить Диск» снова.');
+          }
+          if (!res.ok) {
+            const errTxt = await res.text();
+            throw new Error(`Ошибка записи на Диск (${res.status}): ${errTxt}`);
+          }
+
+          const result = await res.json();
+          if (result.id) driveState.fileId = result.id;
+
+          driveState.status = 'saved';
+          driveState.lastSyncTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          updateDriveUI();
+          if (!silent) showToast('Сохранено в облако');
+        } catch (err) {
+          driveState.status = 'error';
+          driveState.errorMessage = err.message;
+          updateDriveUI();
+          if (!silent) showToast('Ошибка сохранения на Диск');
+        }
+      }
+
+      async function syncWithDriveSmart() {
+        if (!driveState.accessToken) return;
+        const fileId = await findDriveFileId(driveState.fileName);
+        if (fileId) {
+          driveState.fileId = fileId;
+          // If local board is completely empty, pull remote file first so user doesn't overwrite existing cloud graph
+          if (state.nodes.length === 0 && state.edges.length === 0) {
+            await pullFromDrive(false);
+          } else {
+            await pushToDrive(false);
+          }
+        } else {
+          await pushToDrive(false);
+        }
+      }
+
+      function scheduleDriveAutoPush() {
+        if (!driveState.accessToken || !driveState.autoSync) return;
+        clearTimeout(autoSyncTimer);
+        driveState.status = 'syncing';
+        updateDriveUI();
+        autoSyncTimer = setTimeout(() => {
+          pushToDrive(true);
+        }, 2500);
+      }
+
+      // =========================================================================
+      // 6. VIEWPORT TRANSFORM & GRID
+      // =========================================================================
+      function applyTransform() {
+        world.style.transform = `translate(${state.pan.x}px, ${state.pan.y}px) scale(${state.zoom})`;
+        const scaledGrid = GRID_SIZE * state.zoom;
+        gridBg.style.backgroundSize = `${scaledGrid}px ${scaledGrid}px`;
+        gridBg.style.backgroundPosition = `${state.pan.x}px ${state.pan.y}px`;
+        btnZoomReset.textContent = `${Math.round(state.zoom * 100)}%`;
+      }
+
+      function setZoom(newZoom, pivotScreenX, pivotScreenY) {
+        const clamped = Math.min(2.5, Math.max(0.2, newZoom));
+        const px = pivotScreenX ?? window.innerWidth / 2;
+        const py = pivotScreenY ?? window.innerHeight / 2;
+
+        const worldBefore = screenToWorld(px, py);
+        state.zoom = clamped;
+        state.pan.x = px - worldBefore.x * state.zoom;
+        state.pan.y = py - worldBefore.y * state.zoom;
+
+        applyTransform();
+        saveToLocalStorage();
+      }
+
+      function fitToView() {
+        if (state.nodes.length === 0) {
+          state.pan = { x: 0, y: 0 };
+          state.zoom = 1;
+          applyTransform();
+          return;
+        }
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        state.nodes.forEach(n => {
+          const w = n.width || 260;
+          const h = n.collapsed ? 56 : 150;
+          minX = Math.min(minX, n.x);
+          minY = Math.min(minY, n.y);
+          maxX = Math.max(maxX, n.x + w);
+          maxY = Math.max(maxY, n.y + h);
+        });
+
+        const padding = 95;
+        const boxW = Math.max(100, maxX - minX + padding * 2);
+        const boxH = Math.max(100, maxY - minY + padding * 2);
+        const scaleX = window.innerWidth / boxW;
+        const scaleY = window.innerHeight / boxH;
+        const targetZoom = Math.min(1.2, Math.max(0.25, Math.min(scaleX, scaleY)));
+
+        state.zoom = targetZoom;
+        state.pan.x = (window.innerWidth - (maxX - minX) * targetZoom) / 2 - minX * targetZoom;
+        state.pan.y = (window.innerHeight - (maxY - minY) * targetZoom) / 2 - minY * targetZoom;
+        applyTransform();
+        saveToLocalStorage();
+      }
+
+      // =========================================================================
+      // 7. NODE & EDGE OPERATIONS
+      // =========================================================================
+      function createNode(worldX, worldY, openEditor = false) {
+        const w = 260;
+        const node = {
+          id: uid('node'),
+          title: 'Новая нода',
+          body: '',
+          tag: activeTagFilter || '',
+          accent: 'blue',
+          x: snapVal(worldX - w / 2),
+          y: snapVal(worldY - 40),
+          width: w,
+          collapsed: false
+        };
+        state.nodes.push(node);
+        selectedNodeIds.clear();
+        selectedNodeIds.add(node.id);
+        selectedEdgeId = null;
+        pushHistory();
+        renderAll();
+        if (openEditor) {
+          openNodeModal(node.id);
+        }
+        return node;
+      }
+
+      function createEdge(fromNodeId, fromPort, toNodeId, toPort) {
+        if (fromNodeId === toNodeId) return;
+        const exists = state.edges.some(e => e.from === fromNodeId && e.to === toNodeId);
+        if (exists) {
+          showToast('Такая связь уже существует');
+          return;
+        }
+        const edge = {
+          id: uid('edge'),
+          from: fromNodeId,
+          fromPort: fromPort || 'right',
+          to: toNodeId,
+          toPort: toPort || 'left',
+          label: '',
+          dashed: false
+        };
+        state.edges.push(edge);
+        selectedEdgeId = edge.id;
+        selectedNodeIds.clear();
+        pushHistory();
+        renderAll();
+      }
+
+      function deleteSelection() {
+        let changed = false;
+        if (selectedNodeIds.size > 0) {
+          state.nodes = state.nodes.filter(n => !selectedNodeIds.has(n.id));
+          state.edges = state.edges.filter(e => !selectedNodeIds.has(e.from) && !selectedNodeIds.has(e.to));
+          selectedNodeIds.clear();
+          changed = true;
+        }
+        if (selectedEdgeId) {
+          state.edges = state.edges.filter(e => e.id !== selectedEdgeId);
+          selectedEdgeId = null;
+          changed = true;
+        }
+        if (changed) {
+          pushHistory();
+          renderAll();
+          showToast('Удалено');
+        }
+      }
+
+      function duplicateSelection() {
+        if (selectedNodeIds.size === 0) return;
+        const idMap = new Map();
+        const newSelection = new Set();
+
+        state.nodes.forEach(n => {
+          if (selectedNodeIds.has(n.id)) {
+            const copy = {
+              ...n,
+              id: uid('node'),
+              x: n.x + 36,
+              y: n.y + 36
+            };
+            idMap.set(n.id, copy.id);
+            newSelection.add(copy.id);
+            state.nodes.push(copy);
+          }
+        });
+
+        state.edges.forEach(e => {
+          if (idMap.has(e.from) && idMap.has(e.to)) {
+            state.edges.push({
+              ...e,
+              id: uid('edge'),
+              from: idMap.get(e.from),
+              to: idMap.get(e.to)
+            });
+          }
+        });
+
+        selectedNodeIds = newSelection;
+        pushHistory();
+        renderAll();
+        showToast('Дублировано');
+      }
+
+      function autoLayout() {
+        if (state.nodes.length === 0) return;
+        const inDegree = new Map();
+        const adj = new Map();
+        state.nodes.forEach(n => {
+          inDegree.set(n.id, 0);
+          adj.set(n.id, []);
+        });
+        state.edges.forEach(e => {
+          if (adj.has(e.from) && inDegree.has(e.to)) {
+            adj.get(e.from).push(e.to);
+            inDegree.set(e.to, inDegree.get(e.to) + 1);
+          }
+        });
+
+        const levels = [];
+        const visited = new Set();
+        let current = state.nodes.filter(n => inDegree.get(n.id) === 0).map(n => n.id);
+        if (current.length === 0) current = [state.nodes[0].id];
+
+        while (current.length > 0) {
+          levels.push(current);
+          current.forEach(id => visited.add(id));
+          const next = [];
+          current.forEach(id => {
+            (adj.get(id) || []).forEach(nxt => {
+              if (!visited.has(nxt) && !next.includes(nxt)) {
+                next.push(nxt);
+              }
+            });
+          });
+          if (next.length === 0) {
+            const remaining = state.nodes.find(n => !visited.has(n.id));
+            if (remaining) next.push(remaining.id);
+          }
+          current = next;
+        }
+
+        const startX = 120;
+        const startY = 120;
+        const colGap = 340;
+        const rowGap = 210;
+
+        levels.forEach((col, colIdx) => {
+          col.forEach((nodeId, rowIdx) => {
+            const node = state.nodes.find(n => n.id === nodeId);
+            if (node) {
+              node.x = snapVal(startX + colIdx * colGap);
+              node.y = snapVal(startY + rowIdx * rowGap);
+            }
+          });
+        });
+
+        pushHistory();
+        renderAll();
+        fitToView();
+        showToast('Авто-раскладка выполнена');
+      }
+
+      // =========================================================================
+      // 8. RENDERING NODES & EDGES
+      // =========================================================================
+      function getNodeRect(node) {
+        const el = document.getElementById(node.id);
+        const w = node.width || 260;
+        const h = el ? el.offsetHeight : (node.collapsed ? 48 : 110);
+        return { x: node.x, y: node.y, w, h };
+      }
+
+      function getPortPosition(node, port) {
+        const r = getNodeRect(node);
+        switch (port) {
+          case 'top':    return { x: r.x + r.w / 2, y: r.y };
+          case 'bottom': return { x: r.x + r.w / 2, y: r.y + r.h };
+          case 'left':   return { x: r.x, y: r.y + r.h / 2 };
+          case 'right':
+          default:       return { x: r.x + r.w, y: r.y + r.h / 2 };
+        }
+      }
+
+      function getBestPorts(fromNode, toNode) {
+        const a = getNodeRect(fromNode);
+        const b = getNodeRect(toNode);
+        const acx = a.x + a.w / 2, acy = a.y + a.h / 2;
+        const bcx = b.x + b.w / 2, bcy = b.y + b.h / 2;
+        const dx = bcx - acx;
+        const dy = bcy - acy;
+
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          return dx >= 0 ? { fromPort: 'right', toPort: 'left' } : { fromPort: 'left', toPort: 'right' };
+        } else {
+          return dy >= 0 ? { fromPort: 'bottom', toPort: 'top' } : { fromPort: 'top', toPort: 'bottom' };
+        }
+      }
+
+      function computeBezier(p1, port1, p2, port2) {
+        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        const offset = Math.min(160, Math.max(48, dist * 0.42));
+        const dir = {
+          top:    { x: 0, y: -1 },
+          bottom: { x: 0, y: 1 },
+          left:   { x: -1, y: 0 },
+          right:  { x: 1, y: 0 }
+        };
+        const d1 = dir[port1] || dir.right;
+        const d2 = dir[port2] || dir.left;
+
+        const c1x = p1.x + d1.x * offset;
+        const c1y = p1.y + d1.y * offset;
+        const c2x = p2.x + d2.x * offset;
+        const c2y = p2.y + d2.y * offset;
+
+        const midX = 0.125 * p1.x + 0.375 * c1x + 0.375 * c2x + 0.125 * p2.x;
+        const midY = 0.125 * p1.y + 0.375 * c1y + 0.375 * c2y + 0.125 * p2.y;
+
+        return {
+          d: `M ${p1.x} ${p1.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}`,
+          midX,
+          midY
+        };
+      }
+
+      function isNodeDimmed(node) {
+        if (activeTagFilter && (node.tag || '') !== activeTagFilter) return true;
+        if (searchQuery) {
+          const q = searchQuery.toLowerCase();
+          const matchTitle = (node.title || '').toLowerCase().includes(q);
+          const matchBody = (node.body || '').toLowerCase().includes(q);
+          const matchTag = (node.tag || '').toLowerCase().includes(q);
+          if (!matchTitle && !matchBody && !matchTag) return true;
+        }
+        return false;
+      }
+
+      function renderNodes() {
+        nodesLayer.innerHTML = '';
+
+        state.nodes.forEach(node => {
+          const accent = getAccent(node.accent);
+          const isSelected = selectedNodeIds.has(node.id);
+          const dimmed = isNodeDimmed(node);
+
+          const card = document.createElement('div');
+          card.id = node.id;
+          card.className = `node-card ${isSelected ? 'selected' : ''} ${dimmed ? 'dimmed' : ''}`;
+          card.style.left = `${node.x}px`;
+          card.style.top = `${node.y}px`;
+          card.style.width = `${node.width || 260}px`;
+          if (!isSelected) {
+            card.style.borderColor = accent.border;
+          }
+
+          const tagHtml = node.tag
+            ? `<span class="mono text-[11px] font-medium px-2 py-0.5 rounded-md shrink-0" style="background:${accent.badgeBg}; color:${accent.badgeText};">${escapeHtml(node.tag)}</span>`
+            : '';
+
+          const bodyHtml = (!node.collapsed && node.body)
+            ? `<div class="px-3.5 py-2.5 text-xs text-slate-300 whitespace-pre-wrap break-words leading-relaxed border-t border-slate-800/80">${escapeHtml(node.body)}</div>`
+            : '';
+
+          card.innerHTML = `
+            <div class="port-handle port-top" data-node="${node.id}" data-port="top"></div>
+            <div class="port-handle port-right" data-node="${node.id}" data-port="right"></div>
+            <div class="port-handle port-bottom" data-node="${node.id}" data-port="bottom"></div>
+            <div class="port-handle port-left" data-node="${node.id}" data-port="left"></div>
+
+            <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-t-[12px]" style="background:${accent.headerBg};">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2 h-2 rounded-full shrink-0" style="background:${accent.dot};"></span>
+                <span class="font-semibold text-sm text-slate-100 truncate">${escapeHtml(node.title || 'Без названия')}</span>
+              </div>
+              <div class="flex items-center gap-0.5 shrink-0">
+                ${tagHtml}
+                <button type="button" class="btn-node-collapse p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60" title="${node.collapsed ? 'Развернуть' : 'Свернуть'}">
+                  <svg class="w-3.5 h-3.5 transition-transform ${node.collapsed ? '-rotate-90' : ''}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5"/></svg>
+                </button>
+                <button type="button" class="btn-node-edit p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800/60" title="Редактировать">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931z"/></svg>
+                </button>
+                <button type="button" class="btn-node-del p-1 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/15" title="Удалить">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+            </div>
+            ${bodyHtml}
+            <div class="resize-handle" title="Изменить ширину">
+              <svg class="w-3.5 h-3.5 text-slate-500" viewBox="0 0 16 16" fill="currentColor"><path d="M14 14H10V12H12V10H14V14ZM14 8H12V6H14V8ZM8 14H6V12H8V14Z"/></svg>
+            </div>
+          `;
+
+          card.querySelector('.btn-node-collapse').addEventListener('click', (e) => {
+            e.stopPropagation();
+            node.collapsed = !node.collapsed;
+            pushHistory();
+            renderAll();
+          });
+
+          card.querySelector('.btn-node-edit').addEventListener('click', (e) => {
+            e.stopPropagation();
+            openNodeModal(node.id);
+          });
+
+          card.querySelector('.btn-node-del').addEventListener('click', (e) => {
+            e.stopPropagation();
+            selectedNodeIds.clear();
+            selectedNodeIds.add(node.id);
+            deleteSelection();
+          });
+
+          card.addEventListener('dblclick', (e) => {
+            e.stopPropagation();
+            openNodeModal(node.id);
+          });
+
+          nodesLayer.appendChild(card);
+        });
+      }
+
+      function renderEdges() {
+        edgesLayer.innerHTML = '';
+
+        state.edges.forEach(edge => {
+          const fromNode = state.nodes.find(n => n.id === edge.from);
+          const toNode = state.nodes.find(n => n.id === edge.to);
+          if (!fromNode || !toNode) return;
+
+          const best = getBestPorts(fromNode, toNode);
+          const p1 = getPortPosition(fromNode, best.fromPort);
+          const p2 = getPortPosition(toNode, best.toPort);
+          const { d, midX, midY } = computeBezier(p1, best.fromPort, p2, best.toPort);
+
+          const isSelected = selectedEdgeId === edge.id;
+          const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+          g.setAttribute('class', `edge-group ${isSelected ? 'selected' : ''}`);
+          g.dataset.edgeId = edge.id;
+
+          const hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          hit.setAttribute('d', d);
+          hit.setAttribute('class', 'edge-hit');
+
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', d);
+          path.setAttribute('class', 'edge-path');
+          if (edge.dashed) {
+            path.setAttribute('stroke-dasharray', '6 5');
+          }
+          path.setAttribute('marker-end', isSelected ? 'url(#arrow-selected)' : 'url(#arrow-default)');
+
+          g.appendChild(hit);
+          g.appendChild(path);
+
+          if (edge.label) {
+            const fo = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
+            const labelW = Math.max(64, edge.label.length * 8 + 26);
+            fo.setAttribute('x', midX - labelW / 2);
+            fo.setAttribute('y', midY - 13);
+            fo.setAttribute('width', labelW);
+            fo.setAttribute('height', 26);
+            fo.setAttribute('class', 'edge-label-pill');
+            fo.innerHTML = `
+              <div xmlns="http://www.w3.org/1999/xhtml" class="w-full h-full flex items-center justify-center">
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-900/95 border ${isSelected ? 'border-purple-400 text-purple-200' : 'border-slate-700 text-slate-300'} shadow whitespace-nowrap">
+                  ${escapeHtml(edge.label)}
+                </span>
+              </div>
+            `;
+            g.appendChild(fo);
+          }
+
+          g.addEventListener('pointerdown', (e) => {
+            e.stopPropagation();
+            selectedEdgeId = edge.id;
+            selectedNodeIds.clear();
+            renderAll();
+          });
+
+          g.addEventListener('dblclick', (e) => {
+            e.stopPropagation();
+            openEdgeModal(edge.id);
+          });
+
+          edgesLayer.appendChild(g);
+        });
+      }
+
+      function renderTagFilters() {
+        const bar = document.getElementById('tag-filter-bar');
+        const list = document.getElementById('tag-filter-list');
+        const tags = [...new Set(state.nodes.map(n => (n.tag || '').trim()).filter(Boolean))];
+
+        if (tags.length === 0) {
+          bar.classList.add('hidden');
+          bar.classList.remove('flex');
+          activeTagFilter = null;
+          return;
+        }
+
+        bar.classList.remove('hidden');
+        bar.classList.add('flex');
+        list.innerHTML = '';
+
+        const allBtn = document.createElement('button');
+        allBtn.className = `px-2 py-0.5 rounded-lg text-[11px] font-medium transition ${activeTagFilter === null ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`;
+        allBtn.textContent = 'Все';
+        allBtn.onclick = () => { activeTagFilter = null; renderAll(); };
+        list.appendChild(allBtn);
+
+        tags.forEach(tag => {
+          const btn = document.createElement('button');
+          const active = activeTagFilter === tag;
+          btn.className = `mono px-2 py-0.5 rounded-lg text-[11px] font-medium transition ${active ? 'bg-indigo-600 text-white' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}`;
+          btn.textContent = tag;
+          btn.onclick = () => {
+            activeTagFilter = active ? null : tag;
+            renderAll();
+          };
+          list.appendChild(btn);
+        });
+      }
+
+      function updateUIState() {
+        emptyHint.style.display = (state.nodes.length === 0 && !hintDismissed) ? 'flex' : 'none';
+        statNodes.textContent = state.nodes.length;
+        statEdges.textContent = state.edges.length;
+
+        if (selectedNodeIds.size > 0 || selectedEdgeId) {
+          selectionActions.classList.remove('hidden');
+          selectionActions.classList.add('flex');
+          document.getElementById('btn-duplicate-sel').style.display = selectedNodeIds.size > 0 ? 'inline-block' : 'none';
+        } else {
+          selectionActions.classList.add('hidden');
+          selectionActions.classList.remove('flex');
+        }
+
+        if (state.snapToGrid) {
+          btnSnap.classList.add('text-indigo-400', 'bg-indigo-500/15');
+          btnSnap.classList.remove('text-slate-400');
+        } else {
+          btnSnap.classList.remove('text-indigo-400', 'bg-indigo-500/15');
+          btnSnap.classList.add('text-slate-400');
+        }
+      }
+
+      function renderAll() {
+        applyTransform();
+        renderNodes();
+        requestAnimationFrame(() => renderEdges());
+        renderTagFilters();
+        updateUIState();
+      }
+
+      // =========================================================================
+      // 9. POINTER & TOUCH GESTURES
+      // =========================================================================
+      function getTouchDist(t1, t2) {
+        return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+      }
+
+      viewport.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 2) {
+          interaction.mode = 'pinch';
+          const t1 = e.touches[0], t2 = e.touches[1];
+          pinchState = {
+            dist: getTouchDist(t1, t2),
+            zoom: state.zoom
+          };
+        }
+      }, { passive: true });
+
+      viewport.addEventListener('touchmove', (e) => {
+        if (interaction.mode === 'pinch' && e.touches.length === 2 && pinchState) {
+          const t1 = e.touches[0], t2 = e.touches[1];
+          const newDist = getTouchDist(t1, t2);
+          const midX = (t1.clientX + t2.clientX) / 2;
+          const midY = (t1.clientY + t2.clientY) / 2;
+          const scale = newDist / pinchState.dist;
+          setZoom(pinchState.zoom * scale, midX, midY);
+        }
+      }, { passive: true });
+
+      viewport.addEventListener('touchend', (e) => {
+        if (interaction.mode === 'pinch' && e.touches.length < 2) {
+          interaction.mode = 'idle';
+          pinchState = null;
+        }
+      });
+
+      viewport.addEventListener('pointerdown', (e) => {
+        if (interaction.mode === 'pinch') return;
+        const portEl = e.target.closest('.port-handle');
+        const resizeEl = e.target.closest('.resize-handle');
+        const cardEl = e.target.closest('.node-card');
+        const btnEl = e.target.closest('button');
+
+        if (btnEl) return;
+
+        interaction.startScreen = { x: e.clientX, y: e.clientY };
+        interaction.startWorld = screenToWorld(e.clientX, e.clientY);
+        interaction.moved = false;
+
+        if (portEl) {
+          e.stopPropagation();
+          interaction.mode = 'connect';
+          interaction.connectFrom = {
+            nodeId: portEl.dataset.node,
+            port: portEl.dataset.port
+          };
+          document.body.classList.add('connecting-mode');
+          const fromNode = state.nodes.find(n => n.id === interaction.connectFrom.nodeId);
+          const startPt = getPortPosition(fromNode, interaction.connectFrom.port);
+          tempWire.style.display = 'block';
+          tempWire.setAttribute('d', `M ${startPt.x} ${startPt.y} L ${startPt.x} ${startPt.y}`);
+          viewport.setPointerCapture(e.pointerId);
+          return;
+        }
+
+        if (resizeEl && cardEl) {
+          e.stopPropagation();
+          const node = state.nodes.find(n => n.id === cardEl.id);
+          if (!node) return;
+          interaction.mode = 'resize';
+          interaction.resizeNodeId = node.id;
+          interaction.initialWidth = node.width || 260;
+          viewport.setPointerCapture(e.pointerId);
+          return;
+        }
+
+        if (cardEl && !spacePressed && e.button === 0) {
+          e.stopPropagation();
+          const nodeId = cardEl.id;
+          selectedEdgeId = null;
+
+          if (e.shiftKey) {
+            if (selectedNodeIds.has(nodeId)) selectedNodeIds.delete(nodeId);
+            else selectedNodeIds.add(nodeId);
+          } else if (!selectedNodeIds.has(nodeId)) {
+            selectedNodeIds.clear();
+            selectedNodeIds.add(nodeId);
+          }
+
+          interaction.mode = 'drag-nodes';
+          interaction.nodeOffsets.clear();
+          selectedNodeIds.forEach(id => {
+            const n = state.nodes.find(item => item.id === id);
+            if (n) {
+              interaction.nodeOffsets.set(id, {
+                dx: interaction.startWorld.x - n.x,
+                dy: interaction.startWorld.y - n.y
+              });
+            }
+          });
+
+          renderNodes();
+          updateUIState();
+          viewport.setPointerCapture(e.pointerId);
+          return;
+        }
+
+        if (e.shiftKey && e.button === 0) {
+          interaction.mode = 'marquee';
+          selectionBox.style.display = 'block';
+          selectionBox.style.left = `${e.clientX}px`;
+          selectionBox.style.top = `${e.clientY}px`;
+          selectionBox.style.width = '0px';
+          selectionBox.style.height = '0px';
+          viewport.setPointerCapture(e.pointerId);
+          return;
+        }
+
+        selectedNodeIds.clear();
+        selectedEdgeId = null;
+        renderNodes();
+        renderEdges();
+        updateUIState();
+
+        interaction.mode = 'pan';
+        interaction.initialPan = { x: state.pan.x, y: state.pan.y };
+        viewport.classList.add('panning');
+        viewport.setPointerCapture(e.pointerId);
+      });
+
+      viewport.addEventListener('pointermove', (e) => {
+        if (interaction.mode === 'idle' || interaction.mode === 'pinch') return;
+
+        const dxScreen = e.clientX - interaction.startScreen.x;
+        const dyScreen = e.clientY - interaction.startScreen.y;
+        if (Math.hypot(dxScreen, dyScreen) > 3) interaction.moved = true;
+
+        if (interaction.mode === 'pan') {
+          state.pan.x = interaction.initialPan.x + dxScreen;
+          state.pan.y = interaction.initialPan.y + dyScreen;
+          applyTransform();
+        } else if (interaction.mode === 'drag-nodes') {
+          const wPos = screenToWorld(e.clientX, e.clientY);
+          selectedNodeIds.forEach(id => {
+            const n = state.nodes.find(item => item.id === id);
+            const off = interaction.nodeOffsets.get(id);
+            if (n && off) {
+              n.x = snapVal(wPos.x - off.dx);
+              n.y = snapVal(wPos.y - off.dy);
+              const el = document.getElementById(n.id);
+              if (el) {
+                el.style.left = `${n.x}px`;
+                el.style.top = `${n.y}px`;
+              }
+            }
+          });
+          renderEdges();
+        } else if (interaction.mode === 'connect') {
+          const fromNode = state.nodes.find(n => n.id === interaction.connectFrom.nodeId);
+          if (!fromNode) return;
+          const p1 = getPortPosition(fromNode, interaction.connectFrom.port);
+          const p2 = screenToWorld(e.clientX, e.clientY);
+          const { d } = computeBezier(p1, interaction.connectFrom.port, p2, 'left');
+          tempWire.setAttribute('d', d);
+
+          document.querySelectorAll('.port-handle.active-target').forEach(el => el.classList.remove('active-target'));
+          const elemUnder = document.elementFromPoint(e.clientX, e.clientY);
+          const targetPort = elemUnder?.closest('.port-handle');
+          if (targetPort && targetPort.dataset.node !== interaction.connectFrom.nodeId) {
+            targetPort.classList.add('active-target');
+          }
+        } else if (interaction.mode === 'resize') {
+          const node = state.nodes.find(n => n.id === interaction.resizeNodeId);
+          if (node) {
+            const deltaW = dxScreen / state.zoom;
+            node.width = Math.min(480, Math.max(220, snapVal(interaction.initialWidth + deltaW)));
+            const el = document.getElementById(node.id);
+            if (el) el.style.width = `${node.width}px`;
+            renderEdges();
+          }
+        } else if (interaction.mode === 'marquee') {
+          const left = Math.min(interaction.startScreen.x, e.clientX);
+          const top = Math.min(interaction.startScreen.y, e.clientY);
+          selectionBox.style.left = `${left}px`;
+          selectionBox.style.top = `${top}px`;
+          selectionBox.style.width = `${Math.abs(dxScreen)}px`;
+          selectionBox.style.height = `${Math.abs(dyScreen)}px`;
+        }
+      });
+
+      viewport.addEventListener('pointerup', (e) => {
+        if (interaction.mode === 'idle') return;
+
+        if (interaction.mode === 'pan') {
+          viewport.classList.remove('panning');
+          saveToLocalStorage();
+        } else if (interaction.mode === 'drag-nodes' || interaction.mode === 'resize') {
+          if (interaction.moved) pushHistory();
+        } else if (interaction.mode === 'connect') {
+          tempWire.style.display = 'none';
+          document.body.classList.remove('connecting-mode');
+          document.querySelectorAll('.port-handle.active-target').forEach(el => el.classList.remove('active-target'));
+
+          const elemUnder = document.elementFromPoint(e.clientX, e.clientY);
+          const targetPort = elemUnder?.closest('.port-handle');
+          const targetCard = elemUnder?.closest('.node-card');
+
+          if (targetPort && targetPort.dataset.node !== interaction.connectFrom.nodeId) {
+            createEdge(interaction.connectFrom.nodeId, interaction.connectFrom.port, targetPort.dataset.node, targetPort.dataset.port);
+          } else if (targetCard && targetCard.id !== interaction.connectFrom.nodeId) {
+            createEdge(interaction.connectFrom.nodeId, interaction.connectFrom.port, targetCard.id, 'left');
+          }
+        } else if (interaction.mode === 'marquee') {
+          selectionBox.style.display = 'none';
+          const w1 = screenToWorld(Math.min(interaction.startScreen.x, e.clientX), Math.min(interaction.startScreen.y, e.clientY));
+          const w2 = screenToWorld(Math.max(interaction.startScreen.x, e.clientX), Math.max(interaction.startScreen.y, e.clientY));
+
+          selectedNodeIds.clear();
+          state.nodes.forEach(n => {
+            const r = getNodeRect(n);
+            const overlap = r.x < w2.x && (r.x + r.w) > w1.x && r.y < w2.y && (r.y + r.h) > w1.y;
+            if (overlap) selectedNodeIds.add(n.id);
+          });
+          renderNodes();
+          updateUIState();
+        }
+
+        interaction.mode = 'idle';
+      });
+
+      viewport.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.1 : 0.9;
+        setZoom(state.zoom * factor, e.clientX, e.clientY);
+      }, { passive: false });
+
+      let lastTapTime = 0;
+      viewport.addEventListener('dblclick', (e) => {
+        if (e.target.closest('.node-card') || e.target.closest('.edge-group')) return;
+        const pos = screenToWorld(e.clientX, e.clientY);
+        createNode(pos.x, pos.y, true);
+      });
+
+      viewport.addEventListener('touchend', (e) => {
+        if (e.touches.length > 0 || e.target.closest('.node-card') || e.target.closest('.edge-group')) return;
+        const now = Date.now();
+        if (now - lastTapTime < 300 && e.changedTouches.length === 1) {
+          const t = e.changedTouches[0];
+          const pos = screenToWorld(t.clientX, t.clientY);
+          createNode(pos.x, pos.y, true);
+        }
+        lastTapTime = now;
+      });
+
+      // =========================================================================
+      // 10. MODALS (NODE, EDGE, DRIVE SYNC, SNAPSHOTS, JSON, CONFIRM)
+      // =========================================================================
+      const nodeModal = document.getElementById('node-modal');
+      const editTitle = document.getElementById('edit-node-title');
+      const editTag = document.getElementById('edit-node-tag');
+      const editBody = document.getElementById('edit-node-body');
+      const colorPicker = document.getElementById('color-picker');
+      let selectedAccent = 'blue';
+
+      function renderColorPicker() {
+        colorPicker.innerHTML = '';
+        ACCENTS.forEach(acc => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.title = acc.name;
+          btn.className = `w-7 h-7 rounded-full border-2 transition ${selectedAccent === acc.id ? 'scale-110 border-white' : 'border-transparent opacity-75 hover:opacity-100'}`;
+          btn.style.backgroundColor = acc.dot;
+          btn.onclick = () => {
+            selectedAccent = acc.id;
+            renderColorPicker();
+          };
+          colorPicker.appendChild(btn);
+        });
+      }
+
+      function openNodeModal(nodeId) {
+        const node = state.nodes.find(n => n.id === nodeId);
+        if (!node) return;
+        editingNodeId = nodeId;
+        editTitle.value = node.title || '';
+        editTag.value = node.tag || '';
+        editBody.value = node.body || '';
+        selectedAccent = node.accent || 'blue';
+        renderColorPicker();
+        nodeModal.classList.remove('hidden');
+        nodeModal.classList.add('flex');
+        setTimeout(() => editTitle.focus(), 50);
+      }
+
+      function closeNodeModal() {
+        nodeModal.classList.add('hidden');
+        nodeModal.classList.remove('flex');
+        editingNodeId = null;
+      }
+
+      function saveNodeModal() {
+        const node = state.nodes.find(n => n.id === editingNodeId);
+        if (node) {
+          node.title = editTitle.value.trim() || 'Без названия';
+          node.tag = editTag.value.trim();
+          node.body = editBody.value;
+          node.accent = selectedAccent;
+          pushHistory();
+          renderAll();
+        }
+        closeNodeModal();
+      }
+
+      document.querySelectorAll('.tag-preset').forEach(btn => {
+        btn.addEventListener('click', () => { editTag.value = btn.dataset.tag; });
+      });
+
+      document.getElementById('btn-modal-save-node').addEventListener('click', saveNodeModal);
+      document.getElementById('btn-modal-cancel-node').addEventListener('click', closeNodeModal);
+      document.getElementById('close-node-modal').addEventListener('click', closeNodeModal);
+      document.getElementById('btn-modal-delete-node').addEventListener('click', () => {
+        if (editingNodeId) {
+          selectedNodeIds.clear();
+          selectedNodeIds.add(editingNodeId);
+          closeNodeModal();
+          deleteSelection();
+        }
+      });
+
+      // Edge Modal
+      const edgeModal = document.getElementById('edge-modal');
+      const editEdgeLabel = document.getElementById('edit-edge-label');
+      const edgeStyleText = document.getElementById('edge-style-text');
+
+      function openEdgeModal(edgeId) {
+        const edge = state.edges.find(e => e.id === edgeId);
+        if (!edge) return;
+        editingEdgeId = edgeId;
+        editEdgeLabel.value = edge.label || '';
+        tempEdgeDraft.dashed = !!edge.dashed;
+        edgeStyleText.textContent = tempEdgeDraft.dashed ? 'Пунктир' : 'Сплошная';
+        edgeModal.classList.remove('hidden');
+        edgeModal.classList.add('flex');
+        setTimeout(() => editEdgeLabel.focus(), 50);
+      }
+
+      function closeEdgeModal() {
+        edgeModal.classList.add('hidden');
+        edgeModal.classList.remove('flex');
+        editingEdgeId = null;
+      }
+
+      document.querySelectorAll('.edge-preset').forEach(btn => {
+        btn.addEventListener('click', () => { editEdgeLabel.value = btn.dataset.label; });
+      });
+
+      document.getElementById('btn-edge-style').addEventListener('click', () => {
+        tempEdgeDraft.dashed = !tempEdgeDraft.dashed;
+        edgeStyleText.textContent = tempEdgeDraft.dashed ? 'Пунктир' : 'Сплошная';
+      });
+
+      document.getElementById('btn-edge-reverse').addEventListener('click', () => {
+        const edge = state.edges.find(e => e.id === editingEdgeId);
+        if (edge) {
+          const tmp = edge.from;
+          edge.from = edge.to;
+          edge.to = tmp;
+          renderEdges();
+          showToast('Направление изменено');
+        }
+      });
+
+      document.getElementById('btn-modal-save-edge').addEventListener('click', () => {
+        const edge = state.edges.find(e => e.id === editingEdgeId);
+        if (edge) {
+          edge.label = editEdgeLabel.value.trim();
+          edge.dashed = tempEdgeDraft.dashed;
+          pushHistory();
+          renderEdges();
+        }
+        closeEdgeModal();
+      });
+
+      document.getElementById('btn-modal-delete-edge').addEventListener('click', () => {
+        if (editingEdgeId) {
+          selectedEdgeId = editingEdgeId;
+          closeEdgeModal();
+          deleteSelection();
+        }
+      });
+      document.getElementById('close-edge-modal').addEventListener('click', closeEdgeModal);
+
+      // Google Drive Modal
+      const driveModal = document.getElementById('drive-modal');
+      document.getElementById('btn-drive-modal').addEventListener('click', () => {
+        document.getElementById('input-client-id').value = driveState.clientId;
+        document.getElementById('input-drive-filename').value = driveState.fileName;
+        document.getElementById('chk-auto-sync').checked = driveState.autoSync;
+        document.getElementById('current-origin-display').textContent = window.location.origin;
+        updateDriveUI();
+        driveModal.classList.remove('hidden');
+        driveModal.classList.add('flex');
+      });
+      document.getElementById('close-drive-modal').addEventListener('click', () => {
+        driveModal.classList.add('hidden');
+        driveModal.classList.remove('flex');
+      });
+      document.getElementById('btn-copy-origin').addEventListener('click', () => {
+        copyTextReliable(window.location.origin, 'Origin скопирован');
+      });
+      document.getElementById('chk-auto-sync').addEventListener('change', (e) => {
+        driveState.autoSync = e.target.checked;
+        localStorage.setItem(AUTOSYNC_KEY, String(driveState.autoSync));
+      });
+      document.getElementById('btn-google-signin').addEventListener('click', connectGoogleDrive);
+      document.getElementById('btn-drive-sync-now').addEventListener('click', syncWithDriveSmart);
+      document.getElementById('btn-drive-pull').addEventListener('click', () => pullFromDrive(false));
+      document.getElementById('btn-drive-push').addEventListener('click', () => pushToDrive(false));
+      document.getElementById('btn-quick-pull').addEventListener('click', () => pullFromDrive(false));
+
+      // Snapshots (Memory) Modal
+      const snapshotsModal = document.getElementById('snapshots-modal');
+      const snapshotsList = document.getElementById('snapshots-list');
+      const inputSnapshotName = document.getElementById('input-snapshot-name');
+
+      function renderSnapshotsList() {
+        if (snapshots.length === 0) {
+          snapshotsList.innerHTML = `<p class="text-xs text-slate-500 text-center py-6">Снапшотов пока нет. Сохраните текущее состояние доски как контрольную точку.</p>`;
+          return;
+        }
+        snapshotsList.innerHTML = '';
+        snapshots.slice().reverse().forEach(snap => {
+          const item = document.createElement('div');
+          item.className = 'flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl p-3';
+          item.innerHTML = `
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-slate-200 truncate">${escapeHtml(snap.name)}</div>
+              <div class="text-[11px] text-slate-500">${escapeHtml(snap.date)} · Нод: ${snap.nodes.length}, Связей: ${snap.edges.length}</div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" class="btn-snap-restore px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white transition">Восстановить</button>
+              <button type="button" class="btn-snap-del p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition">✕</button>
+            </div>
+          `;
+          item.querySelector('.btn-snap-restore').addEventListener('click', () => {
+            state.nodes = JSON.parse(JSON.stringify(snap.nodes));
+            state.edges = JSON.parse(JSON.stringify(snap.edges));
+            selectedNodeIds.clear();
+            selectedEdgeId = null;
+            pushHistory();
+            renderAll();
+            snapshotsModal.classList.add('hidden');
+            snapshotsModal.classList.remove('flex');
+            showToast(`Восстановлен: ${snap.name}`);
+          });
+          item.querySelector('.btn-snap-del').addEventListener('click', () => {
+            snapshots = snapshots.filter(s => s.id !== snap.id);
+            saveSnapshotsToStorage();
+            scheduleDriveAutoPush();
+            renderSnapshotsList();
+          });
+          snapshotsList.appendChild(item);
+        });
+      }
+
+      document.getElementById('btn-snapshots-modal').addEventListener('click', () => {
+        renderSnapshotsList();
+        snapshotsModal.classList.remove('hidden');
+        snapshotsModal.classList.add('flex');
+      });
+      document.getElementById('close-snapshots-modal').addEventListener('click', () => {
+        snapshotsModal.classList.add('hidden');
+        snapshotsModal.classList.remove('flex');
+      });
+      document.getElementById('btn-create-snapshot').addEventListener('click', () => {
+        const name = inputSnapshotName.value.trim() || `Снимок #${snapshots.length + 1}`;
+        snapshots.push({
+          id: uid('snap'),
+          name,
+          date: new Date().toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
+          nodes: JSON.parse(JSON.stringify(state.nodes)),
+          edges: JSON.parse(JSON.stringify(state.edges))
+        });
+        inputSnapshotName.value = '';
+        saveSnapshotsToStorage();
+        scheduleDriveAutoPush();
+        renderSnapshotsList();
+        showToast('Снапшот сохранён');
+      });
+
+      // JSON Modal
+      const ioModal = document.getElementById('io-modal');
+      const jsonTextarea = document.getElementById('json-textarea');
+
+      function copyTextReliable(text, msg = 'Скопировано в буфер') {
+        const temp = document.createElement('textarea');
+        temp.value = text;
+        temp.style.position = 'fixed';
+        temp.style.opacity = '0';
+        document.body.appendChild(temp);
+        temp.select();
+        try {
+          document.execCommand('copy');
+          showToast(msg);
+        } catch (err) {
+          showToast('Не удалось скопировать');
+        }
+        temp.remove();
+      }
+
+      document.getElementById('btn-io-modal').addEventListener('click', () => {
+        jsonTextarea.value = JSON.stringify({ nodes: state.nodes, edges: state.edges }, null, 2);
+        ioModal.classList.remove('hidden');
+        ioModal.classList.add('flex');
+      });
+      document.getElementById('close-io-modal').addEventListener('click', () => {
+        ioModal.classList.add('hidden');
+        ioModal.classList.remove('flex');
+      });
+      document.getElementById('btn-io-copy').addEventListener('click', () => {
+        copyTextReliable(jsonTextarea.value, 'JSON скопирован');
+      });
+      document.getElementById('btn-io-download').addEventListener('click', () => {
+        const blob = new Blob([jsonTextarea.value], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = driveState.fileName || 'engine-graph.json';
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+      document.getElementById('btn-io-load').addEventListener('click', () => {
+        try {
+          const parsed = JSON.parse(jsonTextarea.value);
+          if (!Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
+            throw new Error('Неверный формат');
+          }
+          state.nodes = parsed.nodes;
+          state.edges = parsed.edges;
+          selectedNodeIds.clear();
+          selectedEdgeId = null;
+          pushHistory();
+          renderAll();
+          fitToView();
+          ioModal.classList.add('hidden');
+          ioModal.classList.remove('flex');
+          showToast('JSON загружен');
+        } catch (e) {
+          showToast('Ошибка в формате JSON');
+        }
+      });
+
+      // Confirm Clear Modal
+      const confirmModal = document.getElementById('confirm-modal');
+      document.getElementById('btn-clear-board').addEventListener('click', () => {
+        if (state.nodes.length === 0 && state.edges.length === 0) {
+          showToast('Доска уже пуста');
+          return;
+        }
+        confirmModal.classList.remove('hidden');
+        confirmModal.classList.add('flex');
+      });
+      document.getElementById('btn-confirm-cancel').addEventListener('click', () => {
+        confirmModal.classList.add('hidden');
+        confirmModal.classList.remove('flex');
+      });
+      document.getElementById('btn-confirm-yes').addEventListener('click', () => {
+        state.nodes = [];
+        state.edges = [];
+        selectedNodeIds.clear();
+        selectedEdgeId = null;
+        pushHistory();
+        renderAll();
+        confirmModal.classList.add('hidden');
+        confirmModal.classList.remove('flex');
+        showToast('Доска очищена');
+      });
+
+      // =========================================================================
+      // 11. TOOLBAR & KEYBOARD SHORTCUTS
+      // =========================================================================
+      document.getElementById('btn-dismiss-hint').addEventListener('click', () => {
+        hintDismissed = true;
+        updateUIState();
+      });
+
+      document.getElementById('btn-add-node').addEventListener('click', () => {
+        const center = screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
+        const jitterX = (Math.random() - 0.5) * 60;
+        const jitterY = (Math.random() - 0.5) * 60;
+        createNode(center.x + jitterX, center.y + jitterY, true);
+      });
+
+      btnUndo.addEventListener('click', undo);
+      btnRedo.addEventListener('click', redo);
+
+      btnSnap.addEventListener('click', () => {
+        state.snapToGrid = !state.snapToGrid;
+        updateUIState();
+        saveToLocalStorage();
+        showToast(state.snapToGrid ? 'Привязка к сетке включена' : 'Привязка к сетке выключена');
+      });
+
+      document.getElementById('btn-auto-layout').addEventListener('click', autoLayout);
+      document.getElementById('btn-fit-top').addEventListener('click', fitToView);
+      document.getElementById('btn-delete-sel').addEventListener('click', deleteSelection);
+      document.getElementById('btn-duplicate-sel').addEventListener('click', duplicateSelection);
+
+      document.getElementById('btn-zoom-in').addEventListener('click', () => setZoom(state.zoom * 1.2));
+      document.getElementById('btn-zoom-out').addEventListener('click', () => setZoom(state.zoom / 1.2));
+      document.getElementById('btn-zoom-reset').addEventListener('click', () => setZoom(1));
+      document.getElementById('btn-fit-view').addEventListener('click', fitToView);
+
+      const searchInput = document.getElementById('search-input');
+      const btnClearSearch = document.getElementById('btn-clear-search');
+      searchInput.addEventListener('input', () => {
+        searchQuery = searchInput.value.trim();
+        btnClearSearch.style.display = searchQuery ? 'block' : 'none';
+        renderNodes();
+      });
+      btnClearSearch.addEventListener('click', () => {
+        searchInput.value = '';
+        searchQuery = '';
+        btnClearSearch.style.display = 'none';
+        renderNodes();
+      });
+
+      window.addEventListener('keydown', (e) => {
+        const isTyping = ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
+
+        if (e.code === 'Escape') {
+          closeNodeModal();
+          closeEdgeModal();
+          driveModal.classList.add('hidden');
+          driveModal.classList.remove('flex');
+          snapshotsModal.classList.add('hidden');
+          snapshotsModal.classList.remove('flex');
+          ioModal.classList.add('hidden');
+          ioModal.classList.remove('flex');
+          confirmModal.classList.add('hidden');
+          confirmModal.classList.remove('flex');
+          return;
+        }
+
+        if (isTyping) {
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && editingNodeId) {
+            saveNodeModal();
+          }
+          return;
+        }
+
+        if (e.code === 'Space') {
+          spacePressed = true;
+          viewport.style.cursor = 'grab';
+        }
+
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+          e.preventDefault();
+          if (e.shiftKey) redo();
+          else undo();
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+          e.preventDefault();
+          redo();
+        } else if (e.key === 'Delete' || e.key === 'Backspace') {
+          deleteSelection();
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+          e.preventDefault();
+          duplicateSelection();
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        if (e.code === 'Space') {
+          spacePressed = false;
+          viewport.style.cursor = 'grab';
+        }
+      });
+
+      // =========================================================================
+      // 12. INITIALIZE EMPTY BOARD
+      // =========================================================================
+      loadFromLocalStorage();
+      pushHistory(false);
+      renderAll();
+      updateDriveUI();
+    })();
+  </script>
+</body>
+</html>
