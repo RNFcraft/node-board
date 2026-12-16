@@ -2,7 +2,7 @@
 <html lang="ru" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Архитектурный граф и заметки</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -236,10 +236,43 @@
       from { opacity: 0; transform: translateY(8px); }
       to { opacity: 1; transform: translateY(0); }
     }
-  </style>
+   
+    /* Responsive architecture workspace */
+    input,textarea,select {user-select:text;touch-action:auto}
+    button {touch-action:manipulation}
+    #architecture-panel {position:fixed;left:12px;top:114px;bottom:78px;width:270px;z-index:35;background:#111827f5;border:1px solid #334155;border-radius:16px;display:flex;flex-direction:column;box-shadow:0 16px 40px #0006;overflow:hidden}
+    #architecture-panel[hidden]{display:none}
+    #architecture-panel button,#architecture-panel input,#architecture-panel select {min-height:40px}
+    #architecture-list {overflow:auto;touch-action:pan-y;flex:1}
+    #architecture-list button {display:block;width:100%;text-align:left;padding:10px;border-bottom:1px solid #26334d}
+    #architecture-list button:hover {background:#26334d}
+    #github-panel {position:fixed;inset:0;z-index:90;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px}
+    #github-panel[hidden]{display:none}
+    #github-panel section {width:min(100%,480px);max-height:90dvh;overflow:auto;touch-action:pan-y;background:#111827;border:1px solid #334155;border-radius:18px;padding:20px}
+    #github-panel input {width:100%;background:#0b1220;border:1px solid #475569;border-radius:8px;padding:12px;color:white}
+    #github-panel button {padding:10px 14px;border:1px solid #475569;border-radius:9px;margin:4px 0}
+    #architecture-tools {position:fixed;top:76px;right:12px;z-index:35;display:flex;gap:6px;background:#111827;border:1px solid #334155;border-radius:12px;padding:5px}
+    #architecture-tools button {padding:8px 12px;border-radius:7px;background:#1e293b;font-size:12px}
+    @media(max-width:700px){
+      header {gap:4px!important;justify-content:flex-start!important}
+      header>div {max-width:100%;overflow-x:auto;scrollbar-width:none}
+      header button {min-height:38px;flex-shrink:0}
+      #architecture-tools {top:122px;right:8px;left:8px;justify-content:space-between}
+      #architecture-panel {left:8px;right:8px;top:174px;bottom:86px;width:auto}
+      #tag-filter-bar {top:170px}
+      .node-card .port-handle {width:20px;height:20px;opacity:0.8}
+      textarea,input,select {font-size:16px!important}
+      [id$="-modal"] {overflow-y:auto;touch-action:pan-y}
+      [id$="-modal"]>div {max-height:90dvh;overflow-y:auto;touch-action:pan-y}
+      #selection-actions {position:fixed;bottom:62px;left:8px}
+    }
+</style>
 </head>
 <body>
 
+<div id="architecture-tools"><button id="arch-toggle">☷ Структура</button><button id="arch-link">↗ Связать</button><button id="arch-child">+ Дочерняя</button><button id="github-open">GitHub · <span id="github-status">локально</span></button></div>
+<aside id="architecture-panel" hidden><div class="p-3 border-b border-slate-700"><div class="flex justify-between items-center"><strong>Архитектура</strong><button id="arch-close">✕</button></div><input id="arch-search" placeholder="Найти компонент…" class="w-full bg-slate-950 rounded-lg px-3 mt-2"><div class="text-xs text-slate-400 mt-2">Компоненты, модули и зависимости</div></div><div id="architecture-list"></div></aside>
+<div id="github-panel" hidden><section><h2 class="text-xl font-semibold mb-2">Общая архитектура</h2><p class="text-sm text-slate-300 mb-3">Общий файл architecture.json в RNFcraft/node-board. ChatGPT может читать и редактировать его через GitHub. Токен нужен только для записи из браузера.</p><label class="text-xs">Fine-grained GitHub token (Contents: Read and write, только node-board)</label><input id="github-token" type="password" autocomplete="off" placeholder="github_pat_…"><p class="text-xs text-slate-400 mt-2">Токен хранится только в памяти вкладки. Не вставляйте его в чат.</p><label class="flex gap-2 items-center mt-3 text-sm"><input id="github-auto" type="checkbox" checked style="width:auto"> Автосинхронизация</label><div class="flex flex-wrap gap-2 mt-3"><button id="github-connect">Подключить</button><button id="github-pull">Загрузить</button><button id="github-push">Сохранить</button><button id="github-close">Закрыть</button></div><p id="github-message" class="text-sm mt-3 text-slate-300" role="status"></p><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer" class="text-sky-300 text-sm block mt-3">Создать ограниченный токен GitHub ↗</a></section></div>
   <!-- Background Dot Grid -->
   <div id="grid-bg"></div>
 
@@ -958,6 +991,12 @@
           return;
         }
 
+        if (syncBusy) { showToast('Дождитесь завершения синхронизации'); return; }
+        driveState.fileId = null;
+        driveState.accessToken = null;
+        cloudBase = null;
+        cloudConflict = false;
+        clearTimeout(autoSyncTimer);
         driveState.clientId = inputClientId;
         driveState.fileName = inputFilename;
         localStorage.setItem(CLIENT_ID_KEY, inputClientId);
@@ -1009,167 +1048,150 @@
         }
       }
 
-      async function findDriveFileId(fileName) {
-        const q = encodeURIComponent(`name='${fileName.replace(/'/g, "\\'")}' and trashed=false`);
-        const url = `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime)&spaces=drive`;
-        const res = await fetch(url, {
-          headers: { Authorization: `Bearer ${driveState.accessToken}` }
-        });
+      // Serialize cloud operations; compare graph content rather than client clocks.
+      let syncBusy = false;
+      let cloudBase = null;
+      let cloudConflict = false;
+      const graphData = () => ({ nodes: state.nodes, edges: state.edges, snapshots });
+      function graphKey(data) {
+        const canonical = v => Array.isArray(v) ? v.map(canonical) :
+          v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonical(v[k])])) : v;
+        return JSON.stringify(canonical({nodes:data.nodes, edges:data.edges, snapshots:data.snapshots || []}));
+      }
+      function validateGraph(data) {
+        if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.edges) ||
+            (data.snapshots !== undefined && !Array.isArray(data.snapshots))) throw Error('Некорректный JSON графа');
+        const ids = new Set();
+        for (const n of data.nodes) {
+          if (!n || typeof n.id !== 'string' || ids.has(n.id) || !Number.isFinite(n.x) || !Number.isFinite(n.y))
+            throw Error('Некорректная нода или повторяющийся ID');
+          ids.add(n.id);
+        }
+        for (const e of data.edges) {
+          if (!e || typeof e.id !== 'string' || !ids.has(e.from) || !ids.has(e.to)) throw Error('Некорректная связь');
+        }
+        for (const snap of data.snapshots || []) {
+          if (!snap || !Array.isArray(snap.nodes) || !Array.isArray(snap.edges)) throw Error('Некорректный снимок');
+        }
+        return data;
+      }
+      async function driveFetch(url, options = {}) {
+        const res = await fetch(url, {...options, headers:{...options.headers, Authorization:'Bearer '+driveState.accessToken}, signal:AbortSignal.timeout(20000)});
         if (res.status === 401) {
           driveState.accessToken = null;
-          throw new Error('Сессия Google истекла. Нажмите «Войти и подключить Диск» снова.');
+          throw Error('Сессия Google истекла. Войдите снова; локальные изменения сохранены.');
         }
-        if (!res.ok) {
-          const errText = await res.text();
-          throw new Error(`Ошибка поиска файла на Диске (${res.status}): ${errText}`);
-        }
-        const data = await res.json();
-        return data.files && data.files.length > 0 ? data.files[0].id : null;
+        if (!res.ok) throw Error('Google Диск: HTTP '+res.status);
+        return res;
       }
-
-      async function pullFromDrive(silent = false) {
-        if (!driveState.accessToken) return;
-        driveState.status = 'syncing';
-        driveState.errorMessage = '';
+      async function findDriveFileId(fileName) {
+        const escaped = fileName.replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+        const q = encodeURIComponent("name='"+escaped+"' and trashed=false");
+        const res = await driveFetch('https://www.googleapis.com/drive/v3/files?q='+q+'&fields=nextPageToken,files(id,name)&spaces=drive&pageSize=100');
+        const data = await res.json();
+        if (data.nextPageToken || data.files.length > 1) throw Error('Найдено несколько файлов с таким именем. Переименуйте дубликаты на Диске.');
+        return data.files[0]?.id || null;
+      }
+      async function readRemote(id) {
+        const res = await driveFetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?alt=media');
+        return validateGraph(await res.json());
+      }
+      function applyRemote(data) {
+        state.nodes = data.nodes;
+        state.edges = data.edges;
+        snapshots = data.snapshots || [];
+        selectedNodeIds.clear();
+        selectedEdgeId = null;
+        saveSnapshotsToStorage();
+        pushHistory(false);
+        saveToLocalStorage();
+        renderAll();
+      }
+      async function writeRemote(id, local) {
+        const boundary = 'board_'+crypto.randomUUID();
+        const payload = JSON.stringify({...local,updatedAt:new Date().toISOString()},null,2);
+        const metadata = {name:driveState.fileName,mimeType:'application/json'};
+        const body = '--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata)+'\r\n--'+boundary+'\r\nContent-Type: application/json\r\n\r\n'+payload+'\r\n--'+boundary+'--';
+        const res = await driveFetch('https://www.googleapis.com/upload/drive/v3/files'+(id?'/'+encodeURIComponent(id):'')+'?uploadType=multipart&fields=id',{
+          method:id?'PATCH':'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},body
+        });
+        driveState.fileId = (await res.json()).id;
+      }
+      async function syncGraph(mode='auto',silent=false) {
+        if (!driveState.accessToken || syncBusy) return;
+        if (interaction.mode !== 'idle' || editingNodeId || editingEdgeId) return;
+        if (mode==='auto' && cloudConflict) return;
+        syncBusy = true;
+        driveState.status='syncing';
+        driveState.errorMessage='';
         updateDriveUI();
-
         try {
-          const fileId = await findDriveFileId(driveState.fileName);
-          if (!fileId) {
-            // File does not exist yet on Drive -> create it from current local state
-            await pushToDrive(true);
+          const id = driveState.fileId || await findDriveFileId(driveState.fileName);
+          driveState.fileId = id;
+          const local = JSON.parse(JSON.stringify(graphData()));
+          const lk = graphKey(local);
+          const remote = id ? await readRemote(id) : null;
+          const rk = remote ? graphKey(remote) : null;
+          // Never replace a board that was edited while the request was running.
+          if (graphKey(graphData())!==lk || interaction.mode!=='idle' || editingNodeId || editingEdgeId) {
+            driveState.status='connected';
             return;
           }
-          driveState.fileId = fileId;
-
-          const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
-            headers: { Authorization: `Bearer ${driveState.accessToken}` }
-          });
-          if (!res.ok) {
-            throw new Error(`Не удалось скачать файл (${res.status})`);
+          let action = 'none';
+          if (!remote) {
+            if (mode==='pull' || cloudBase!==null) throw Error('Облачный файл не найден. Проверьте имя и доступ.');
+            action='push';
+          } else if (lk===rk) {
+            action='none';
+          } else if (mode==='pull') {
+            if (!confirm('Заменить локальный граф облачной версией?')) {driveState.status='connected';return;}
+            action='pull';
+          } else if (mode==='push') {
+            if (rk!==cloudBase && !confirm('Облачная версия отличается. Перезаписать её локальным графом?')) {driveState.status='connected';return;}
+            action='push';
+          } else if (cloudBase===null) {
+            if (!local.nodes.length && !local.edges.length && !local.snapshots.length) action='pull';
+            else action='conflict';
+          } else if (lk===cloudBase) action='pull';
+          else if (rk===cloudBase) action='push';
+          else action='conflict';
+          if (action==='conflict') {
+            cloudConflict=true;
+            throw Error('Локальная и облачная версии различаются. Выберите загрузку или отправку вручную в меню Google Диск.');
           }
-          const remoteData = await res.json();
-          if (Array.isArray(remoteData.nodes) && Array.isArray(remoteData.edges)) {
-            state.nodes = remoteData.nodes;
-            state.edges = remoteData.edges;
-            if (Array.isArray(remoteData.snapshots)) {
-              snapshots = remoteData.snapshots;
-              saveSnapshotsToStorage();
-            }
-            selectedNodeIds.clear();
-            selectedEdgeId = null;
-            pushHistory(false);
-            renderAll();
-          }
-
-          driveState.status = 'saved';
-          driveState.lastSyncTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          if (action==='pull') {
+            applyRemote(remote);
+            cloudBase=rk;
+          } else if (action==='push') {
+            await writeRemote(id,local);
+            cloudBase=lk;
+          } else cloudBase=lk;
+          cloudConflict=false;
+          driveState.status=graphKey(graphData())===cloudBase?'saved':'connected';
+          driveState.lastSyncTime=new Date().toLocaleTimeString();
+          if (!silent) showToast(action==='pull'?'Загружено с Диска':action==='push'?'Сохранено на Диск':'Версии совпадают');
+        } catch(err) {
+          driveState.status='error';
+          driveState.errorMessage=err.message;
+          if (!silent) showToast(err.message);
+        } finally {
+          syncBusy=false;
           updateDriveUI();
-          if (!silent) showToast(`Загружено с Диска (${state.nodes.length} нод)`);
-        } catch (err) {
-          driveState.status = 'error';
-          driveState.errorMessage = err.message;
-          updateDriveUI();
-          if (!silent) showToast('Ошибка загрузки с Диска');
         }
       }
-
-      async function pushToDrive(silent = false) {
-        if (!driveState.accessToken) return;
-        driveState.status = 'syncing';
-        driveState.errorMessage = '';
-        updateDriveUI();
-
-        try {
-          if (!driveState.fileId) {
-            driveState.fileId = await findDriveFileId(driveState.fileName);
-          }
-
-          const payload = JSON.stringify({
-            updatedAt: new Date().toISOString(),
-            nodes: state.nodes,
-            edges: state.edges,
-            snapshots: snapshots
-          }, null, 2);
-
-          const metadata = {
-            name: driveState.fileName,
-            mimeType: 'application/json'
-          };
-
-          const boundary = '-------arch_board_multipart_boundary';
-          const multipartBody =
-            `--${boundary}\r\n` +
-            `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
-            `${JSON.stringify(metadata)}\r\n` +
-            `--${boundary}\r\n` +
-            `Content-Type: application/json\r\n\r\n` +
-            `${payload}\r\n` +
-            `--${boundary}--`;
-
-          const isUpdate = Boolean(driveState.fileId);
-          const url = isUpdate
-            ? `https://www.googleapis.com/upload/drive/v3/files/${driveState.fileId}?uploadType=multipart`
-            : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`;
-
-          const res = await fetch(url, {
-            method: isUpdate ? 'PATCH' : 'POST',
-            headers: {
-              Authorization: `Bearer ${driveState.accessToken}`,
-              'Content-Type': `multipart/related; boundary=${boundary}`
-            },
-            body: multipartBody
-          });
-
-          if (res.status === 401) {
-            driveState.accessToken = null;
-            throw new Error('Сессия Google истекла. Нажмите «Войти и подключить Диск» снова.');
-          }
-          if (!res.ok) {
-            const errTxt = await res.text();
-            throw new Error(`Ошибка записи на Диск (${res.status}): ${errTxt}`);
-          }
-
-          const result = await res.json();
-          if (result.id) driveState.fileId = result.id;
-
-          driveState.status = 'saved';
-          driveState.lastSyncTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-          updateDriveUI();
-          if (!silent) showToast('Сохранено в облако');
-        } catch (err) {
-          driveState.status = 'error';
-          driveState.errorMessage = err.message;
-          updateDriveUI();
-          if (!silent) showToast('Ошибка сохранения на Диск');
-        }
-      }
-
-      async function syncWithDriveSmart() {
-        if (!driveState.accessToken) return;
-        const fileId = await findDriveFileId(driveState.fileName);
-        if (fileId) {
-          driveState.fileId = fileId;
-          // If local board is completely empty, pull remote file first so user doesn't overwrite existing cloud graph
-          if (state.nodes.length === 0 && state.edges.length === 0) {
-            await pullFromDrive(false);
-          } else {
-            await pushToDrive(false);
-          }
-        } else {
-          await pushToDrive(false);
-        }
-      }
-
+      function pullFromDrive(silent=false) { return syncGraph('pull',silent); }
+      function pushToDrive(silent=false) { return syncGraph(silent?'auto':'push',silent); }
+      function syncWithDriveSmart() { return syncGraph('auto',false); }
       function scheduleDriveAutoPush() {
-        if (!driveState.accessToken || !driveState.autoSync) return;
+        if (!driveState.accessToken || !driveState.autoSync || cloudConflict) return;
         clearTimeout(autoSyncTimer);
-        driveState.status = 'syncing';
-        updateDriveUI();
-        autoSyncTimer = setTimeout(() => {
-          pushToDrive(true);
-        }, 2500);
+        autoSyncTimer=setTimeout(()=>syncGraph('auto',true),1500);
       }
+      setInterval(()=>{
+        if (driveState.accessToken && driveState.autoSync && !document.hidden && !cloudConflict)
+          syncGraph('auto',true);
+      },15000);
+      window.addEventListener('online',()=>scheduleDriveAutoPush());
 
       // =========================================================================
       // 6. VIEWPORT TRANSFORM & GRID
@@ -1213,7 +1235,7 @@
           maxY = Math.max(maxY, n.y + h);
         });
 
-        const padding = 95;
+        const padding = innerWidth < 700 ? 130 : 95;
         const boxW = Math.max(100, maxX - minX + padding * 2);
         const boxH = Math.max(100, maxY - minY + padding * 2);
         const scaleX = window.innerWidth / boxW;
@@ -1495,10 +1517,10 @@
             : '';
 
           card.innerHTML = `
-            <div class="port-handle port-top" data-node="${node.id}" data-port="top"></div>
-            <div class="port-handle port-right" data-node="${node.id}" data-port="right"></div>
-            <div class="port-handle port-bottom" data-node="${node.id}" data-port="bottom"></div>
-            <div class="port-handle port-left" data-node="${node.id}" data-port="left"></div>
+            <div class="port-handle port-top" data-node="${escapeHtml(node.id)}" data-port="top"></div>
+            <div class="port-handle port-right" data-node="${escapeHtml(node.id)}" data-port="right"></div>
+            <div class="port-handle port-bottom" data-node="${escapeHtml(node.id)}" data-port="bottom"></div>
+            <div class="port-handle port-left" data-node="${escapeHtml(node.id)}" data-port="left"></div>
 
             <div class="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-t-[12px]" style="background:${accent.headerBg};">
               <div class="flex items-center gap-2 min-w-0">
@@ -2052,6 +2074,8 @@
           const tmp = edge.from;
           edge.from = edge.to;
           edge.to = tmp;
+          [edge.fromPort, edge.toPort] = [edge.toPort, edge.fromPort];
+          pushHistory();
           renderEdges();
           showToast('Направление изменено');
         }
@@ -2219,9 +2243,7 @@
       document.getElementById('btn-io-load').addEventListener('click', () => {
         try {
           const parsed = JSON.parse(jsonTextarea.value);
-          if (!Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
-            throw new Error('Неверный формат');
-          }
+          validateGraph(parsed);
           state.nodes = parsed.nodes;
           state.edges = parsed.edges;
           selectedNodeIds.clear();
@@ -2366,6 +2388,82 @@
       // =========================================================================
       // 12. INITIALIZE EMPTY BOARD
       // =========================================================================
+
+      // Architecture navigator and accessible touch-friendly link creation.
+      const el=id=>document.getElementById(id);
+      let linkSource=null;
+      function refreshArchitecture(){
+        const list=el('architecture-list');list.replaceChildren();
+        const q=el('arch-search').value.toLowerCase();
+        for(const n of [...state.nodes].sort((a,b)=>String(a.title).localeCompare(String(b.title)))){
+          if(![n.title,n.tag,n.body].join(' ').toLowerCase().includes(q))continue;
+          const b=document.createElement('button');
+          b.textContent=(n.tag?n.tag+' · ':'')+(n.title||'Без названия');
+          b.onclick=()=>{
+            if(linkSource){const source=linkSource;linkSource=null;createEdge(source,'right',n.id,'left');showToast('Связь создана');return;}
+            selectedNodeIds.clear();selectedNodeIds.add(n.id);selectedEdgeId=null;
+            state.pan.x=innerWidth/2-(n.x+(n.width||260)/2)*state.zoom;
+            state.pan.y=innerHeight/2-(n.y+50)*state.zoom;
+            renderAll();applyTransform();el('architecture-panel').hidden=true;openNodeModal(n.id);
+          };list.append(b);
+        }
+      }
+      el('arch-toggle').onclick=()=>{el('architecture-panel').hidden=!el('architecture-panel').hidden;refreshArchitecture()};
+      el('arch-close').onclick=()=>{el('architecture-panel').hidden=true;linkSource=null};
+      el('arch-search').oninput=refreshArchitecture;
+      el('arch-link').onclick=()=>{if(selectedNodeIds.size!==1){showToast('Выберите исходную ноду');return;}linkSource=[...selectedNodeIds][0];el('architecture-panel').hidden=false;refreshArchitecture();showToast('Выберите цель в списке')};
+      el('arch-child').onclick=()=>{const parent=state.nodes.find(n=>selectedNodeIds.has(n.id));if(!parent){showToast('Выберите родительский компонент');return;}const n=createNode(parent.x+420,parent.y+80,false);n.tag=parent.tag;createEdge(parent.id,'right',n.id,'left');state.edges[state.edges.length-1].label='содержит';pushHistory();renderAll();openNodeModal(n.id)};
+      const listObserver=new MutationObserver(()=>{if(!el('architecture-panel').hidden)refreshArchitecture()});
+      listObserver.observe(nodesLayer,{childList:true});
+      // GitHub Contents API provides atomic optimistic concurrency via blob SHA.
+      const ghUrl='https://api.github.com/repos/RNFcraft/node-board/contents/architecture.json';
+      let ghToken='',ghBase=null,ghBusy=false,ghEnabled=false,ghConflict=false;
+      function ghStatus(msg){el('github-message').textContent=msg;el('github-status').textContent=msg.length>25?msg.slice(0,24)+'…':msg;}
+      function b64decode(v){return new TextDecoder().decode(Uint8Array.from(atob(v),c=>c.charCodeAt(0)))}
+      function b64encode(v){const bytes=new TextEncoder().encode(v);let out='';for(let i=0;i<bytes.length;i+=8192)out+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(out)}
+      async function ghRequest(method='GET',body){
+        const headers={Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
+        if(ghToken)headers.Authorization='Bearer '+ghToken;
+        if(body)headers['Content-Type']='application/json';
+        const res=await fetch(ghUrl+(method==='GET'?'?ref=main':''),{method,headers,body:body?JSON.stringify(body):undefined,cache:'no-store',signal:AbortSignal.timeout(20000)});
+        if(!res.ok)throw Error(res.status===409?'Конфликт записи: синхронизируйте версии':('GitHub HTTP '+res.status));
+        return res.json();
+      }
+      async function ghSync(mode='auto'){
+        if(!ghEnabled||ghBusy||interaction.mode!=='idle'||editingNodeId||editingEdgeId)return;
+        if(mode==='auto'&&ghConflict)return;
+        ghBusy=true;ghStatus('Синхронизация');
+        try{
+          const local=JSON.parse(JSON.stringify(graphData())),lk=graphKey(local);
+          const file=await ghRequest(),remote=validateGraph(JSON.parse(b64decode(file.content))),rk=graphKey(remote);
+          if(graphKey(graphData())!==lk||editingNodeId||editingEdgeId||interaction.mode!=='idle'){ghStatus('Есть изменения');return;}
+          let action='none';
+          if(lk!==rk){
+            if(mode==='pull'){if(!confirm('Заменить локальную доску версией GitHub?')){ghStatus('Отменено');return;}action='pull'}
+            else if(mode==='push'){if(rk!==ghBase&&!confirm('Перезаписать отличающуюся версию GitHub?')){ghStatus('Отменено');return;}action='push'}
+            else if(ghBase===null){action=(!local.nodes.length&&!local.edges.length&&!local.snapshots.length)?'pull':'conflict'}
+            else if(lk===ghBase)action='pull';
+            else if(rk===ghBase)action='push';
+            else action='conflict';
+          }
+          if(action==='conflict'){ghConflict=true;throw Error('Конфликт: экспортируйте резервную копию и выберите загрузку или сохранение вручную')}
+          if(action==='pull'){applyRemote(remote);ghBase=rk}
+          else if(action==='push'){
+            if(!ghToken)throw Error('Для записи нужен токен GitHub');
+            await ghRequest('PUT',{message:'Update architecture from Node Board',branch:'main',sha:file.sha,content:b64encode(JSON.stringify(local,null,2))});
+            ghBase=lk;
+          }else ghBase=lk;
+          ghConflict=false;ghStatus(graphKey(graphData())===ghBase?'Синхронизировано':'Есть изменения');
+        }catch(e){ghStatus(e.message)}finally{ghBusy=false}
+      }
+      el('github-open').onclick=()=>el('github-panel').hidden=false;
+      el('github-close').onclick=()=>el('github-panel').hidden=true;
+      el('github-connect').onclick=()=>{if(ghBusy)return;ghToken=el('github-token').value.trim();el('github-token').value='';ghEnabled=true;ghConflict=false;ghBase=null;clearTimeout(autoSyncTimer);driveState.autoSync=false;ghSync()};
+      el('github-pull').onclick=()=>ghSync('pull');
+      el('github-push').onclick=()=>ghSync('push');
+      setInterval(()=>{if(ghEnabled&&el('github-auto').checked&&!document.hidden)ghSync()},15000);
+      window.addEventListener('online',()=>ghSync());
+
       loadFromLocalStorage();
       pushHistory(false);
       renderAll();
